@@ -1,3 +1,8 @@
 node_modules/
 *.extracted/
 .DS_Store
+.env
+.ingest/
+kb/
+__pycache__/
+*.pyc

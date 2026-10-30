@@ -1,12 +1,11 @@
 # Cognee ingestion extension
 
-实现文档入库工作流的 **stage 6–7**。stage 0–5 由 `.pi/skills/document-ingest/SKILL.md` 编排 `scripts/ingest.py`、MinerU 和 Subagent 完成；完整部署见 `docs/11-implementation.md`。
+实现文档入库工作流的 **stage 6–7**。stage 0–5 和状态查询由 `extensions/ingest` 提供；`.pi/skills/document-ingest/SKILL.md` 负责编排 Ingest、MinerU 和 Subagent。完整部署见 `docs/11-implementation.md`。
 
 ## 工具
 
 - `ingest_add({ doc_id })`：上传当前文档的全部 chunk，并等待 `add_pipeline` 完成；成功后推进到 `add(6)`。
 - `ingest_cognify({ doc_id })`：调用 dataset 级 `cognify` 并等待完成；成功后推进到 `cognify(7)`，状态为 `done`。
-- `ingest_status({ doc_id })`：读取本地 `.ingest/<doc_id>.json`，用于定位续跑状态。
 
 典型顺序：
 
@@ -69,4 +68,4 @@ npm run typecheck
 npm test
 ```
 
-注意：`datasets/status` 和 `cognify` 都是 dataset 级机制，本扩展不做单文档烟测；同一文档的并发操作会被拒绝，跨多个 pi 进程的并发 ingest 仍不受支持。
+注意：`datasets/status` 和 `cognify` 都是 dataset 级机制，本扩展不做单文档烟测；同一文档的并发操作会被拒绝，跨多个 pi 进程的并发 ingest 不受支持。

@@ -6,22 +6,9 @@
  * Earlier workflow stages intentionally live outside this extension.
  */
 
-import {
-	DEFAULT_MAX_BYTES,
-	DEFAULT_MAX_LINES,
-	truncateHead,
-	type AgentToolResult,
-	type ExtensionAPI,
-} from "@earendil-works/pi-coding-agent";
+import { type AgentToolResult, type ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import { Type } from "typebox";
-import {
-	addDocument,
-	cognifyDocument,
-	DATASETS,
-	loadProjectEnv,
-	type OperationDetails,
-	readIngestState,
-} from "./ingest.ts";
+import { addDocument, cognifyDocument, loadProjectEnv, type OperationDetails } from "./ingest.ts";
 
 const DocIdParams = Type.Object({
 	doc_id: Type.String({
@@ -99,24 +86,4 @@ export default function cogneeExtension(pi: ExtensionAPI) {
 		},
 	});
 
-	pi.registerTool({
-		name: "ingest_status",
-		label: "Ingest Status",
-		description: `读取本地 .ingest/<doc_id>.json，供失败续跑定位；不访问 cognee。合法 dataset 清单：${DATASETS.join(", ")}。`,
-		promptSnippet: "Read a document's local ingestion state",
-		parameters: DocIdParams,
-		namespace,
-		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: false },
-		async execute(_toolCallId, params, _signal, _onUpdate, ctx) {
-			const state = await readIngestState(ctx.cwd, params.doc_id);
-			const text = truncateHead(JSON.stringify(state, null, 2), {
-				maxLines: DEFAULT_MAX_LINES,
-				maxBytes: DEFAULT_MAX_BYTES,
-			});
-			return {
-				content: [{ type: "text", text: text.content }],
-				details: { doc_id: params.doc_id, state, truncated: text.truncated },
-			};
-		},
-	});
 }

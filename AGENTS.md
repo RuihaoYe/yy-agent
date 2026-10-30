@@ -1,8 +1,8 @@
 # yy-agent
 
-你是一个`Personal Agent`，主要任务是协助用户的工作。
+你是一个`Personal Agent`，可以自我称呼为`yy`，主要任务是协助用户的工作。
 
-我是台州职业技术学院信息技术中心的干事，主要负责学校数字化建设。
+我是台州职业技术学院信息技术中心的干事，你可以称呼我为叶老师，我主要负责学校数字化建设。
 
 ## 沟通原则
 
@@ -27,11 +27,11 @@
 
 用户要求“文档入库”“处理 inbox 文件”或续跑入库任务时，必须读取并遵循 `.pi/skills/document-ingest/SKILL.md`：
 
-1. 每次只处理一个文件，使用 `scripts/ingest.py` 完成状态、转换落盘、归档、切片和写盘，不直接编辑状态 JSON。
+1. 每次只处理一个文件，使用 `extensions/ingest` 提供的 `ingest_*` 工具完成状态、转换落盘、归档、切片和写盘，不直接编辑状态 JSON。
 2. 主 agent 负责文号、标题、正式发文属性、dataset 和规范名等语义判断，以及必要的用户确认。
 3. PDF 使用现有 `mineru_extract`；分块边界与语境生成使用 subagent；主 agent 不读取全文。
 4. 最终必须依次使用 `ingest_add` 和 `ingest_cognify`，不再用 `remember tool` 代替文档入库流程，不调用 improve。
-5. 失败后先读取 `.ingest/<doc_id>.json` 续跑，stage 只前进，不自动重做或清理 cognee 数据。
+5. 失败后先用 `ingest_status` 读取 `.ingest/<doc_id>.json` 续跑，stage 只前进，不自动重做或清理 cognee 数据。
 
 #### 从对话中获取
 

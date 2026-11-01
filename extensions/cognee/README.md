@@ -7,6 +7,8 @@
 - `ingest_add({ doc_id })`：上传当前文档的全部 chunk，并等待 `add_pipeline` 完成；成功后推进到 `add(6)`。
 - `ingest_cognify({ doc_id })`：调用 dataset 级 `cognify` 并等待完成；成功后推进到 `cognify(7)`，状态为 `done`。
 
+两个工具只返回 `{ok, doc_id, dataset, stage, status}`。完整执行结果分别保存在状态文件的 `add_result`、`cognify_result`，通过 `ingest_query({doc_id, view:"operation", operation:"add"})` 或 `operation:"cognify"` 查询。
+
 典型顺序：
 
 ```text

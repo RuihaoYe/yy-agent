@@ -37,18 +37,15 @@ pi \
 ## Ingest Extension 工具
 
 ```text
+ingest_query              统一查询 state/documents/analysis_input/slice/context_input/operation
 ingest_discover           选择 inbox 文件、计算 sha256、创建或定位状态
 ingest_convert            接收文本或 MinerU 产物，生成 work/doc.md
-ingest_analyze_input      提供头部、文号候选和发文特征，不调用 LLM
 ingest_record_analysis    校验并冻结主 Agent 的语义判断
 ingest_archive            原子组装 kb 文档目录并归档原件
-ingest_slice              按 UTF-8 字节和行边界生成 slice
-ingest_write_chunks       校验 Subagent 边界并追加 chunk
+ingest_write_chunks       校验 Subagent 边界并追加 chunk，返回 next_cursor
 ingest_chunk_fallback     最后空行兜底，保证 cursor 推进
-ingest_context_input      提供头尾节选和当前 chunk
-ingest_write_context      单行化、截断并逐块写入语境
+ingest_write_context      单行化、截断并逐块写入语境，返回 context_next
 ingest_skip_context       记录语境生成失败并保留原文
-ingest_status / ingest_list       查询状态与续跑入口
 ingest_pause / ingest_fail        记录人工暂停或失败
 ```
 

@@ -511,18 +511,7 @@ export async function addDocument(
 			const finalStatus = await client.waitForPipeline(dataset, datasetId, "add_pipeline", timeout, signal, (status, elapsedSeconds) => {
 				onUpdate?.({ doc_id: docId, dataset, operation: "add", status: `${status} (${elapsedSeconds}s)`, pipeline_run_id: run.pipeline_run_id });
 			});
-			await mutateState(root, docId, (state) => {
-				if (stageIndex(state.stage) !== 5) throw new Error(`add 完成时 stage 已变化为 ${state.stage}，拒绝回退状态`);
-				state.stage = advancedStage(state, "add");
-				state.status = "active";
-				state.ingest_method = "multipart";
-				state.data_names = dataNames;
-				state.node_set_used = nodeSet;
-				state.labels_used = label;
-				state.add_finished_at = new Date().toISOString();
-				clearFailure(state);
-			});
-			return {
+			const result: OperationDetails = {
 				doc_id: docId,
 				dataset,
 				operation: "add",
@@ -532,6 +521,19 @@ export async function addDocument(
 				labels_used: label,
 				pipeline_run_id: run.pipeline_run_id,
 			};
+			await mutateState(root, docId, (state) => {
+				if (stageIndex(state.stage) !== 5) throw new Error(`add 完成时 stage 已变化为 ${state.stage}，拒绝回退状态`);
+				state.stage = advancedStage(state, "add");
+				state.status = "active";
+				state.ingest_method = "multipart";
+				state.data_names = dataNames;
+				state.node_set_used = nodeSet;
+				state.labels_used = label;
+				state.add_result = result;
+				state.add_finished_at = new Date().toISOString();
+				clearFailure(state);
+			});
+			return result;
 		} catch (rawError) {
 			const error = addConflictMessage(rawError);
 			await markFailed(root, docId, "add", error);
@@ -572,14 +574,7 @@ export async function cognifyDocument(
 			const finalStatus = await client.waitForPipeline(dataset, datasetId, "cognify_pipeline", timeout, signal, (status, elapsedSeconds) => {
 				onUpdate?.({ doc_id: docId, dataset, operation: "cognify", status: `${status} (${elapsedSeconds}s)`, pipeline_run_id: run?.pipeline_run_id, prompt_file: prompt.file });
 			});
-			await mutateState(root, docId, (state) => {
-				if (stageIndex(state.stage) !== 6) throw new Error(`cognify 完成时 stage 已变化为 ${state.stage}，拒绝回退状态`);
-				state.stage = advancedStage(state, "cognify");
-				state.status = "done";
-				state.cognify_finished_at = new Date().toISOString();
-				clearFailure(state);
-			});
-			return {
+			const result: OperationDetails = {
 				doc_id: docId,
 				dataset,
 				operation: "cognify",
@@ -587,6 +582,15 @@ export async function cognifyDocument(
 				prompt_file: prompt.file,
 				pipeline_run_id: run?.pipeline_run_id,
 			};
+			await mutateState(root, docId, (state) => {
+				if (stageIndex(state.stage) !== 6) throw new Error(`cognify 完成时 stage 已变化为 ${state.stage}，拒绝回退状态`);
+				state.stage = advancedStage(state, "cognify");
+				state.status = "done";
+				state.cognify_result = result;
+				state.cognify_finished_at = new Date().toISOString();
+				clearFailure(state);
+			});
+			return result;
 		} catch (error) {
 			await markFailed(root, docId, "cognify", error);
 			throw error;

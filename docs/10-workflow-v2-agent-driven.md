@@ -29,14 +29,14 @@ system prompt（扩展注入 + `AGENTS.md` 中的 dataset 描述）负责把第 
 
 **入口**：用户在对话中给出文件名（或"处理 inbox 里最早的文件"）。主 agent 调 `ingest_discover`。
 
-**续跑**：不依赖 inbox 中是否存在原件。主 agent 通过 `ingest_list` / `ingest_status` 按 `doc_id` 或规范名定位状态文件，从最后成功 stage 的下一步继续。
+**续跑**：不依赖 inbox 中是否存在原件。主 agent 通过 `ingest_query(view="documents")` 按 `doc_id` 或规范名定位，再用 `ingest_query(view="state")` 读取状态，从最后成功 stage 的下一步继续。
 
 `ingest_discover` 发现同 `doc_id` 已存在状态文件时：
 
 | 现有状态 | 行为 |
 | --- | --- |
 | `done` | 提示"已处理完成"，终止 |
-| `failed` / `awaiting_user` / 进行中 | 视为续跑，返回当前 stage 与已有产物路径 |
+| `failed` / `awaiting_user` / 进行中 | 视为续跑，返回当前 stage 与 status；详细产物路径通过统一查询获取 |
 
 由此 v1 的"去重即终止"与"失败即续跑"冲突消除：投放去重只对 `done` 生效。
 
@@ -46,22 +46,21 @@ system prompt（扩展注入 + `AGENTS.md` 中的 dataset 描述）负责把第 
 
 ## 2. 扩展工具清单（TS / pi extension）
 
-工具命名与契约为设计层约定，pi 的具体注册方式留待实现。
+执行工具只返回精简状态；复杂输入、完整状态和执行详情统一由 `ingest_query` 返回。
 
 | 工具 | 入参 | 返回 / 副作用 |
 | --- | --- | --- |
-| `ingest_discover` | `filename?` | 选文件（缺省取 mtime 最早）、sha256、doc_id、格式检查、去重检查；返回前 500 字符预览。格式不支持 → 报错（不给建议以外的动作），文件留 inbox |
-| `ingest_convert` | `doc_id` | `.md`/`.txt` 复制为 `doc.md`；`.pdf` 由主 agent 先调现有 `mineru_extract` 扩展，本工具负责落盘与图片归置；记录质量指标 |
-| `ingest_read_head` | `doc_id, chars` | 读 `doc.md` 头部/尾部节选（供判定与语境 prompt 构造） |
-| `ingest_record` | `doc_id, fields` | 写状态文件；**校验 stage 只前进、已冻结字段不可变**，违规则拒绝 |
-| `ingest_archive` | `doc_id, dataset, canonical_name` | 校验 dataset ∈ DATASETS、规范名 ≤240 字节、目标目录不冲突；建 `kb/<dataset>/<规范名>/`、移动 md/原件/图片、改写图片引用为 `_assets/` |
-| `ingest_slice` | `doc_id, cursor, slice_size?` | 返回 slice 文本 + slice 内行数（UTF-8 字节累计、行边界截断） |
-| `ingest_write_chunks` | `doc_id, ranges` | 校验（非空/整数/严格递增/不越界，绝对行号闭区间）→ 落盘 `_chunks/`；校验失败返回错误不推进 |
-| `ingest_chunk_fallback` | `doc_id, cursor, slice_end` | 兜底：取 slice 内最后一个空行切一刀，前半落盘为一块，返回新 cursor；无空行则整 slice 为一块 |
-| `ingest_write_context` | `doc_id, chunk_index, context` | 强制单行（取第一行）、>80 字符截断，就地改写 chunk 文件为 `语境 + 空行 + 正文`；记录进度 `context_next` |
-| `ingest_add` | `doc_id` | 组装 multipart（labels / external_metadata / node_set）上传；轮询 `add_pipeline` 至完成；返回 chunk 名清单 |
-| `ingest_cognify` | `doc_id` | 调 `cognify`（含 customPrompt 三级回退）→ 轮询 `cognify_pipeline` 至完成/超时 |
-| `ingest_list` / `ingest_status` | `doc_id?` | 列出/读取状态文件，供续跑定位 |
+| `ingest_discover` | `filename?` | 选文件（缺省取 mtime 最早）、sha256、doc_id、格式检查、去重检查；格式不支持则报错，文件留 inbox |
+| `ingest_convert` | `doc_id` | `.md`/`.txt` 复制为 `doc.md`；`.pdf` 接收主 agent 调用 `mineru_extract` 生成的产物；记录质量指标 |
+| `ingest_record_analysis` | `doc_id, fields` | 写状态文件；**校验 stage 只前进、已冻结字段不可变**，违规则拒绝 |
+| `ingest_archive` | `doc_id` | 校验 dataset 和规范名，建 `kb/<dataset>/<规范名>/`、移动 md/原件/图片、改写图片引用为 `_assets/` |
+| `ingest_write_chunks` | `doc_id, cursor, boundaries, slice_size?` | 校验并换算 Subagent 边界，落盘 `_chunks/`；返回精简状态和 `next_cursor` |
+| `ingest_chunk_fallback` | `doc_id, cursor, slice_end` | 最后空行兜底；无空行则整 slice 为一块；返回精简状态和 `next_cursor` |
+| `ingest_write_context` / `ingest_skip_context` | `doc_id, chunk_index, context?` | 写入语境或保留原文并跳过；返回精简状态和 `context_next` |
+| `ingest_add` | `doc_id` | 组装 multipart 上传并轮询 `add_pipeline`；完整结果存入状态供查询 |
+| `ingest_cognify` | `doc_id` | 调 `cognify` 并轮询至完成/超时；完整结果存入状态供查询 |
+| `ingest_pause` / `ingest_fail` | `doc_id` 等 | 记录人工暂停或失败，不推进 stage |
+| `ingest_query` | `view, doc_id?` 及视图参数 | 查询 `state/documents/analysis_input/slice/context_input/operation`，详细数据位于 `result` |
 
 ---
 
@@ -102,14 +101,13 @@ stage 定义与 v1 相同：`discover(0) → convert(1) → analyze(2) → archi
 
 ```text
 cursor = 1
-while cursor <= 总行数:
-    (slice_text, slice_lines, slice_end) = ingest_slice(doc_id, cursor)
-    boundaries = subagent(slice_text)        # JSON 数组：slice 内相对行号，闭区间末行
-    ranges = 校验并换算为绝对行号              # b_prev 初始为 0（修正 v1 问题 11）
-    校验: 非空数组 ∧ 全整数 ∧ 严格递增 ∧ 1 ≤ b_i ≤ slice_lines
+while stage < 4:
+    result = ingest_query(view="slice", doc_id, cursor).result
+    boundaries = subagent(result.slice_text)  # JSON 数组：slice 内相对行号，闭区间末行
+    校验: 非空数组 ∧ 全整数 ∧ 严格递增 ∧ 1 ≤ b_i ≤ result.slice_lines
     失败 → 重试一次；再失败 → ingest_chunk_fallback（最后空行切一刀）
-    ingest_write_chunks(doc_id, ranges)
-    cursor = 最末块末行 + 1
+    compact = ingest_write_chunks(doc_id, cursor, boundaries)
+    cursor = compact.next_cursor
 ```
 
 - 空数组属于**校验失败**（吸收 v1 问题 12），走重试/兜底，不会死循环。

@@ -125,6 +125,7 @@ test("add uploads aligned metadata, waits, and advances only stage 6", async () 
 		assert.equal(state.ingest_method, "multipart");
 		assert.equal(state.chunk_count, 2);
 		assert(state.add_started_at && state.add_finished_at);
+		assert.deepEqual(state.add_result, result);
 		const repeated = await addDocument(root, DOC_ID, client);
 		assert.equal(repeated.already_completed, true);
 		assert.equal(server.requests.filter((request) => request.url === "/api/v1/add").length, 1);
@@ -171,6 +172,7 @@ test("cognify uses dataset prompt and advances to done", async () => {
 		assert.equal(state.prompt_file, "prompts/tzvtc-fw.txt");
 		assert.equal(state.cognify_timeout, 30);
 		assert(state.cognify_started_at && state.cognify_finished_at);
+		assert.deepEqual(state.cognify_result, result);
 	} finally {
 		await server.close();
 	}

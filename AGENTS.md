@@ -31,7 +31,7 @@
 2. 主 agent 负责文号、标题、正式发文属性、dataset 和规范名等语义判断，以及必要的用户确认。
 3. PDF 使用现有 `mineru_extract`；分块边界与语境生成使用 subagent；主 agent 不读取全文。
 4. 最终必须依次使用 `ingest_add` 和 `ingest_cognify`，不再用 `remember tool` 代替文档入库流程，不调用 improve。
-5. 失败后先用 `ingest_status` 读取 `.ingest/<doc_id>.json` 续跑，stage 只前进，不自动重做或清理 cognee 数据。
+5. 失败后先用 `ingest_query({doc_id, view:"state"})` 读取 `.ingest/<doc_id>.json` 续跑，stage 只前进，不自动重做或清理 cognee 数据。
 
 #### 从对话中获取
 

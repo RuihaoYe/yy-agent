@@ -65,7 +65,8 @@ export function fail(message: string): never {
 
 /**
  * 由扩展层注入的通用 subagent 执行器：
- * 扩展层负责真正调用 subagent tool 并返回文本，工作流实现只关心 agent 与任务内容。
+ * 扩展层负责通过 pi-subagents structured delegation 派发 subagent 并返回文本，
+ * 工作流实现只关心 agent 与任务内容。
  */
 export type SubagentRunner = (agent: string, task: string) => Promise<string>;
 
@@ -137,7 +138,7 @@ export async function readWorkflowState(root: string, docId: string): Promise<Wo
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) fail(`状态文件无效：${file}`);
 	const state = parsed as WorkflowState;
 	if (state.doc_id !== docId) fail(`状态文件无效或 doc_id 不一致：${file}`);
-	if (!Number.isInteger(state.stage) || state.stage < 0 || state.stage >= STAGES.length) {
+	if (!Number.isInteger(state.stage) || state.stage < 0 || state.stage > STAGES.length) {
 		fail(`状态文件 stage 无效：${JSON.stringify(state.stage)}`);
 	}
 	return state;

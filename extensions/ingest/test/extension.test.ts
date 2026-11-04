@@ -5,6 +5,11 @@ import path from "node:path";
 import test from "node:test";
 import type { ExtensionAPI } from "@earendil-works/pi-coding-agent";
 import ingestExtension from "../index.ts";
+import {
+	SUBAGENT_DELEGATION_REQUEST_EVENT,
+	SUBAGENT_DELEGATION_RESPONSE_EVENT,
+	type SubagentDelegationRequest,
+} from "../delegation.ts";
 
 interface ToolResult {
 	content: { type: string; text: string }[];
@@ -30,9 +35,34 @@ type Execute = (
 
 function registeredTools() {
 	const tools = new Map<string, Execute>();
+	const listeners = new Map<string, Array<(data: unknown) => void>>();
 	const pi = {
 		registerTool(definition: { name: string; execute: Execute }) {
 			tools.set(definition.name, definition.execute);
+		},
+		getAllTools: () => [{ name: "subagent" }],
+		events: {
+			on(channel: string, handler: (data: unknown) => void) {
+				const handlers = listeners.get(channel) ?? [];
+				handlers.push(handler);
+				listeners.set(channel, handlers);
+				return () => {
+					const current = listeners.get(channel) ?? [];
+					listeners.set(channel, current.filter((entry) => entry !== handler));
+				};
+			},
+			emit(channel: string, data: unknown) {
+				if (channel !== SUBAGENT_DELEGATION_REQUEST_EVENT) return;
+				const request = data as SubagentDelegationRequest;
+				const response = {
+					requestId: request.requestId,
+					ownerRunId: request.ownerRunId,
+					nodeId: request.nodeId,
+					status: "completed",
+					result: { kind: "text", text: request.agent === "yy-chunker" ? "[3]" : "示例文档正文语境" },
+				};
+				for (const handler of listeners.get(SUBAGENT_DELEGATION_RESPONSE_EVENT) ?? []) handler(response);
+			},
 		},
 	} as unknown as ExtensionAPI;
 	ingestExtension(pi);
@@ -45,10 +75,8 @@ async function call(tools: Map<string, Execute>, root: string, name: string, par
 	const result = await execute("test", params, new AbortController().signal, undefined, {
 		cwd: root,
 		tools: [{ name: "subagent" }],
-		async executeTool(toolName, toolParams) {
-			assert.equal(toolName, "subagent");
-			const text = toolParams.agent === "yy-chunker" ? "[3]" : "示例文档正文语境";
-			return { result: { content: [{ type: "text", text }] } };
+		async executeTool() {
+			throw new Error("ingest 扩展不应再通过 ctx.executeTool 调用 subagent");
 		},
 	});
 	assert(result.details);

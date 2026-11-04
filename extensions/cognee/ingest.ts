@@ -115,7 +115,7 @@ function validateDocId(docId: string): void {
 }
 
 function stageIndex(stage: IngestState["stage"]): number {
-	if (typeof stage === "number" && Number.isInteger(stage) && stage >= 0 && stage < STAGES.length) {
+	if (typeof stage === "number" && Number.isInteger(stage) && stage >= 0 && stage <= STAGES.length) {
 		return stage;
 	}
 	if (typeof stage === "string") {
@@ -126,7 +126,8 @@ function stageIndex(stage: IngestState["stage"]): number {
 }
 
 function advancedStage(state: IngestState, stage: StageName): number | StageName {
-	return typeof state.stage === "number" ? STAGES.indexOf(stage) : stage;
+	// 数值 stage 采用 1-based 编号（1..8）：完成 stage N 后推进到 N+1。
+	return typeof state.stage === "number" ? STAGES.indexOf(stage) + 1 : stage;
 }
 
 function stateFile(root: string, docId: string): string {
@@ -486,10 +487,10 @@ export async function addDocument(
 	return exclusive(docId, async () => {
 		const initial = await readIngestState(root, docId);
 		const dataset = datasetOf(initial);
-		if (stageIndex(initial.stage) >= 6) {
+		if (stageIndex(initial.stage) >= 7) {
 			return { doc_id: docId, dataset, operation: "add", status: "already_completed", already_completed: true };
 		}
-		if (stageIndex(initial.stage) !== 5) throw new Error(`ingest_add 要求上一成功 stage 为 contextualize(5)，当前为 ${initial.stage}`);
+		if (stageIndex(initial.stage) !== 6) throw new Error(`ingest_add 要求上一成功 stage 为 contextualize(6)，当前为 ${initial.stage}`);
 		ensureRunnable(initial);
 		try {
 			const canonicalName = requiredString(initial, "canonical_name");
@@ -522,7 +523,7 @@ export async function addDocument(
 				pipeline_run_id: run.pipeline_run_id,
 			};
 			await mutateState(root, docId, (state) => {
-				if (stageIndex(state.stage) !== 5) throw new Error(`add 完成时 stage 已变化为 ${state.stage}，拒绝回退状态`);
+				if (stageIndex(state.stage) !== 6) throw new Error(`add 完成时 stage 已变化为 ${state.stage}，拒绝回退状态`);
 				state.stage = advancedStage(state, "add");
 				state.status = "active";
 				state.ingest_method = "multipart";
@@ -552,10 +553,10 @@ export async function cognifyDocument(
 	return exclusive(docId, async () => {
 		const initial = await readIngestState(root, docId);
 		const dataset = datasetOf(initial);
-		if (initial.status === "done" || stageIndex(initial.stage) >= 7) {
+		if (initial.status === "done" || stageIndex(initial.stage) >= 8) {
 			return { doc_id: docId, dataset, operation: "cognify", status: "already_completed", already_completed: true };
 		}
-		if (stageIndex(initial.stage) !== 6) throw new Error(`ingest_cognify 要求上一成功 stage 为 add(6)，当前为 ${initial.stage}`);
+		if (stageIndex(initial.stage) !== 7) throw new Error(`ingest_cognify 要求上一成功 stage 为 add(7)，当前为 ${initial.stage}`);
 		ensureRunnable(initial);
 		try {
 			const prompt = await loadPrompt(root, dataset);
@@ -583,7 +584,7 @@ export async function cognifyDocument(
 				pipeline_run_id: run?.pipeline_run_id,
 			};
 			await mutateState(root, docId, (state) => {
-				if (stageIndex(state.stage) !== 6) throw new Error(`cognify 完成时 stage 已变化为 ${state.stage}，拒绝回退状态`);
+				if (stageIndex(state.stage) !== 7) throw new Error(`cognify 完成时 stage 已变化为 ${state.stage}，拒绝回退状态`);
 				state.stage = advancedStage(state, "cognify");
 				state.status = "done";
 				state.cognify_result = result;

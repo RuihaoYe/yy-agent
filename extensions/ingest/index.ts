@@ -1,10 +1,10 @@
+import { randomUUID } from "node:crypto";
 import path from "node:path";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	type AgentToolResult,
 	type ExtensionAPI,
-	type ExtensionToolContext,
 	truncateHead,
 } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
@@ -26,6 +26,13 @@ import {
 	STAGES,
 	type SubagentRunner,
 } from "./workflow.ts";
+import {
+	SUBAGENT_DELEGATION_CANCEL_EVENT,
+	SUBAGENT_DELEGATION_REQUEST_EVENT,
+	SUBAGENT_DELEGATION_RESPONSE_EVENT,
+	type SubagentDelegationRequest,
+	type SubagentDelegationResponse,
+} from "./delegation.ts";
 
 const DocId = Type.String({
 	pattern: "^[a-f0-9]{12}$",
@@ -68,18 +75,61 @@ async function runQuery(root: string, operation: () => Promise<object>): Promise
 	return toolResult({ ok: true, ...(await operation()) });
 }
 
-/** 基于扩展 ctx 构造通用 subagent 执行器；具体 agent 与错误包装由工作流实现负责。 */
-function subagentRunner(ctx: Pick<ExtensionToolContext, "cwd" | "tools" | "executeTool">, signal?: AbortSignal): SubagentRunner {
-	if (!ctx.tools.some((tool) => tool.name === "subagent")) throw new Error("缺少 subagent tool，无法执行 subagent 任务");
-	return async (agent, task) => {
-		const outcome = await ctx.executeTool("subagent", { agent, task, cwd: ctx.cwd }, { signal });
-		const text = outcome.result.content
-			.filter((part) => part.type === "text")
-			.map((part) => part.text)
-			.join("\n");
-		if (outcome.isError) throw new Error(text || "未知错误");
-		return text;
+/**
+ * 通过 pi-subagents structured delegation API（prompt-template:subagent:* 事件族）
+ * 派发一个前台 leaf subagent 并等待文本结果。
+ * 不能改用 ctx.executeTool("subagent")：subagent 工具以 exposure "model-only" 注册，
+ * 按 pi 规则永远不可被其他工具嵌套调用。
+ */
+function delegateSubagent(pi: ExtensionAPI, options: { agent: string; task: string; cwd: string; signal?: AbortSignal }): Promise<string> {
+	const request: SubagentDelegationRequest = {
+		requestId: randomUUID(),
+		ownerRunId: "ingest-extension",
+		nodeId: randomUUID(),
+		agent: options.agent,
+		task: options.task,
+		context: "fresh",
+		cwd: options.cwd,
+		result: { kind: "text" },
 	};
+	return new Promise<string>((resolve, reject) => {
+		let unsubscribe = () => {};
+		const cleanup = () => {
+			unsubscribe();
+			options.signal?.removeEventListener("abort", onAbort);
+		};
+		const onAbort = () => {
+			cleanup();
+			pi.events.emit(SUBAGENT_DELEGATION_CANCEL_EVENT, {
+				requestId: request.requestId,
+				ownerRunId: request.ownerRunId,
+				nodeId: request.nodeId,
+			});
+			reject(new Error("subagent 任务已取消"));
+		};
+		unsubscribe = pi.events.on(SUBAGENT_DELEGATION_RESPONSE_EVENT, (payload) => {
+			const response = payload as SubagentDelegationResponse;
+			if (response.requestId !== request.requestId) return;
+			if (response.ownerRunId !== request.ownerRunId || response.nodeId !== request.nodeId) return;
+			cleanup();
+			if (response.status === "completed" && response.result?.kind === "text") {
+				resolve(response.result.text);
+				return;
+			}
+			reject(new Error(response.error || `subagent 返回状态 ${response.status}`));
+		});
+		if (options.signal?.aborted) {
+			onAbort();
+			return;
+		}
+		options.signal?.addEventListener("abort", onAbort, { once: true });
+		pi.events.emit(SUBAGENT_DELEGATION_REQUEST_EVENT, request);
+	});
+}
+
+/** 构造通用 subagent 执行器；具体 agent 与错误包装由工作流实现负责。 */
+function subagentRunner(pi: ExtensionAPI, cwd: string, signal?: AbortSignal): SubagentRunner {
+	return (agent, task) => delegateSubagent(pi, { agent, task, cwd, signal });
 }
 
 export default function ingestExtension(pi: ExtensionAPI) {
@@ -210,7 +260,7 @@ export default function ingestExtension(pi: ExtensionAPI) {
 		annotations: { ...mutatingAnnotations, openWorldHint: true },
 		executionMode: "sequential",
 		async execute(_id, params, signal, _onUpdate, ctx) {
-			return run(ctx.cwd, () => chunkDocument(ctx.cwd, params.doc_id, subagentRunner(ctx, signal), signal));
+			return run(ctx.cwd, () => chunkDocument(ctx.cwd, params.doc_id, subagentRunner(pi, ctx.cwd, signal), signal));
 		},
 	});
 
@@ -224,7 +274,7 @@ export default function ingestExtension(pi: ExtensionAPI) {
 		annotations: { ...mutatingAnnotations, openWorldHint: true },
 		executionMode: "sequential",
 		async execute(_id, params, signal, _onUpdate, ctx) {
-			return run(ctx.cwd, () => contextualizeDocument(ctx.cwd, params.doc_id, subagentRunner(ctx, signal), signal));
+			return run(ctx.cwd, () => contextualizeDocument(ctx.cwd, params.doc_id, subagentRunner(pi, ctx.cwd, signal), signal));
 		},
 	});
 

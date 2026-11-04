@@ -14,9 +14,10 @@
 
 1. 读取 AGENTS.md 中「数据集」相关描述（自由文本）
 2. 用 文件名 + 前 500 字 + 结构化信号 判定
-3. 输出：dataset（必须是第 3 节清单中的名字）、candidates（若有多个可能）、reason
+3. 判定过程可形成 candidates（若有多个可能）和 reason，用于收敛结果或人工确认，但不写入状态文件
 4. candidates ≥ 2 且无法收敛 → 暂停，人工选（见第 4 节）
 5. 完全判不出来 → 落 others，不暂停
+6. 状态文件只记录最终选定的 dataset（必须是第 3 节清单中的名字）
 
 - **每份文档一次判定调用**（成本可接受；结果写入状态文件后冻结，续跑不重新判定）。
 - `AGENTS.md` 中的正反例由人工维护：判定出错时往 `AGENTS.md` 补反例即可迭代校准，不改代码。
@@ -75,11 +76,9 @@ const DATASETS = ["my", "tzvtc-fw", "others"] as const;
 
 ```text
 dataset              最终 dataset（必为 DATASETS 之一）
-dataset_reason       判定依据的一句话说明
-dataset_candidates   判定时出现的候选列表（数组，可为空）
-dataset_source       llm | user | fallback_others
 ```
 
+- 只记录最终选定结果，不记录候选、理由或来源等过程信息。
 - 一旦写入即**冻结**，续跑不重新判定（与第 2 轮的"标题冻结"一致）。
 
 ---

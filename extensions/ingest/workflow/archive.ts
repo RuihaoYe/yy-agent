@@ -20,9 +20,10 @@ import {
 export async function archiveDocument(root: string, docId: string) {
 	return withDocumentQueue(root, docId, async () => {
 		const state = await readWorkflowState(root, docId);
-		if (state.stage >= 3) return { doc_id: docId, already_completed: true, state };
-		requireStage(state, 2);
+		if (state.stage >= 4) return { doc_id: docId, already_completed: true, state };
+		requireStage(state, 3);
 		ensureActive(state);
+
 		const dataset = requiredString(state, "dataset");
 		const canonical = requiredString(state, "canonical_name");
 		const target = path.join(root, "kb", dataset, canonical);
@@ -51,7 +52,7 @@ export async function archiveDocument(root: string, docId: string) {
 			}
 			await rename(temp, target);
 			renamed = true;
-			state.stage = 3;
+			state.stage = 4;
 			state.status = "active";
 			state.archive_dir = relative(root, target);
 			state.chunk_next = 1;

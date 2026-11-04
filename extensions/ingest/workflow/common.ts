@@ -26,7 +26,7 @@ interface ChunkStat {
 }
 
 export interface WorkflowState {
-	doc_id: string;
+	doc_id: string; // sha256 前12位
 	sha256?: string;
 	original_filename?: string;
 	extension?: string;
@@ -40,6 +40,7 @@ export interface WorkflowState {
 	dataset?: Dataset;
 	title?: string;
 	doc_no?: string;
+	chunking_guideline?: string;
 	chunk_next?: number;
 	chunk_ranges?: [number, number][];
 	chunk_count?: number;
@@ -60,6 +61,20 @@ export class IngestError extends Error {
 
 export function fail(message: string): never {
 	throw new IngestError(message);
+}
+
+/**
+ * 由扩展层注入的通用 subagent 执行器：
+ * 扩展层负责真正调用 subagent tool 并返回文本，工作流实现只关心 agent 与任务内容。
+ */
+export type SubagentRunner = (agent: string, task: string) => Promise<string>;
+
+export async function runSubagent(runner: SubagentRunner, agent: string, task: string): Promise<string> {
+	try {
+		return await runner(agent, task);
+	} catch (error) {
+		fail(`${agent} 调用失败：${errorMessage(error) || "未知错误"}`);
+	}
 }
 
 export function errorMessage(error: unknown): string {

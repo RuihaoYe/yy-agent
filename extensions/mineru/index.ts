@@ -53,7 +53,6 @@ interface MineruResult {
 	truncated: boolean;
 	headings: string[];
 	summary: string;
-	markdown: string;
 }
 
 interface MineruDetails {
@@ -149,11 +148,6 @@ async function runExtraction(params: ExtractParams, signal?: AbortSignal): Promi
 			? `Images saved to: ${imagesDir} (${imageFiles.length} image${imageFiles.length > 1 ? "s" : ""})`
 			: "No images extracted.",
 	];
-	if (truncation.truncated) {
-		summaryLines.push(
-			`NOTE: Markdown below is truncated. Read ${markdownFile} with the read tool for the full content.`,
-		);
-	}
 	if (headings.length > 0) {
 		summaryLines.push("", "Document outline (first 40 headings):", ...headings);
 	}
@@ -168,7 +162,6 @@ async function runExtraction(params: ExtractParams, signal?: AbortSignal): Promi
 		truncated: truncation.truncated,
 		headings,
 		summary: summaryLines.join("\n"),
-		markdown: truncation.content,
 	};
 }
 
@@ -176,9 +169,7 @@ export default function (pi: ExtensionAPI) {
 	pi.registerTool({
 		name: MINERU_TOOL,
 		label: "MinerU Extract",
-		description: `Parse a document (PDF, DOC, etc.) into Markdown using the MinerU API (extract mode, requires MINERU_API_TOKEN).
-Saves the Markdown file and extracted images next to the source file (or in ./inbox/<stem>.extracted for URLs).
-Returns the Markdown content, truncated to ${DEFAULT_MAX_LINES} lines / ${DEFAULT_MAX_BYTES} bytes if too long; the full file path is reported in the result so you can read it again with the read tool.`,
+		description: `Parse a document (PDF, DOC, etc.) into Markdown using the MinerU API. Saves the Markdown file and extracted images next to the source file.`,
 		parameters: Params,
 		annotations: {
 			readOnlyHint: false,
@@ -189,11 +180,7 @@ Returns the Markdown content, truncated to ${DEFAULT_MAX_LINES} lines / ${DEFAUL
 
 		async execute(_toolCallId, params, signal) {
 			const r = await runExtraction(params, signal);
-			const content = [
-				{ type: "text" as const, text: r.summary },
-				{ type: "text" as const, text: `--- Markdown content ---` },
-				{ type: "text" as const, text: r.markdown },
-			];
+			const content = [{ type: "text" as const, text: r.summary }];
 			const details: MineruDetails = {
 				outputDir: r.outputDir,
 				markdownFile: r.markdownFile,
@@ -205,6 +192,7 @@ Returns the Markdown content, truncated to ${DEFAULT_MAX_LINES} lines / ${DEFAUL
 	});
 
 	// /mineru command: parse a path or URL on demand
+	/*
 	pi.registerCommand("mineru", {
 		description: "Parse a document with MinerU: /mineru <local-path-or-url>",
 		handler: async (args, ctx) => {
@@ -222,4 +210,5 @@ Returns the Markdown content, truncated to ${DEFAULT_MAX_LINES} lines / ${DEFAUL
 			}
 		},
 	});
+	*/
 }

@@ -1,16 +1,19 @@
+import path from "node:path";
 import {
 	DEFAULT_MAX_BYTES,
 	DEFAULT_MAX_LINES,
 	type AgentToolResult,
 	type ExtensionAPI,
+	type ExtensionToolContext,
 	truncateHead,
 } from "@earendil-works/pi-coding-agent";
 import { StringEnum } from "@earendil-works/pi-ai";
 import { Type } from "typebox";
 import {
 	archiveDocument,
-	chunkFallback,
+	chunkDocument,
 	compactResult,
+	contextualizeDocument,
 	convertDocument,
 	DATASETS,
 	discoverDocument,
@@ -20,10 +23,8 @@ import {
 	queryDocuments,
 	QUERY_VIEWS,
 	recordAnalysis,
-	skipContext,
 	STAGES,
-	writeChunks,
-	writeContext,
+	type SubagentRunner,
 } from "./workflow.ts";
 
 const DocId = Type.String({
@@ -35,7 +36,7 @@ const namespace = {
 	name: "ingest",
 	description: "Deterministic document ingestion workflow operations",
 	instructions:
-		"Run stages in order and use compact status results. Use ingest_query for state, cursors, detailed inputs, slices, and operation results. Run ingest_add only after contextualize(stage 5), then ingest_cognify after add(stage 6).",
+		"Run stages in order and use compact status results. Use ingest_query for state and detailed execution data. Run ingest_chunk and ingest_contextualize to complete those stages inside the extension. Run ingest_add only after contextualize(stage 5), then ingest_cognify after add(stage 6).",
 };
 
 const mutatingAnnotations = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false };
@@ -49,7 +50,7 @@ function toolResult(details: Details): AgentToolResult<Details> {
 	});
 	let text = truncation.content;
 	if (truncation.truncated) {
-		text += "\n\n[工具输出已截断。slice 查询请减小 slice_size；context_input 查询请按流程跳过该块。完整数据仍保存在项目文档和状态文件中。]";
+		text += "\n\n[工具输出已截断。完整数据仍保存在项目文档和状态文件中。]";
 	}
 	return {
 		content: [{ type: "text", text }],
@@ -67,18 +68,29 @@ async function runQuery(root: string, operation: () => Promise<object>): Promise
 	return toolResult({ ok: true, ...(await operation()) });
 }
 
+/** 基于扩展 ctx 构造通用 subagent 执行器；具体 agent 与错误包装由工作流实现负责。 */
+function subagentRunner(ctx: Pick<ExtensionToolContext, "cwd" | "tools" | "executeTool">, signal?: AbortSignal): SubagentRunner {
+	if (!ctx.tools.some((tool) => tool.name === "subagent")) throw new Error("缺少 subagent tool，无法执行 subagent 任务");
+	return async (agent, task) => {
+		const outcome = await ctx.executeTool("subagent", { agent, task, cwd: ctx.cwd }, { signal });
+		const text = outcome.result.content
+			.filter((part) => part.type === "text")
+			.map((part) => part.text)
+			.join("\n");
+		if (outcome.isError) throw new Error(text || "未知错误");
+		return text;
+	};
+}
+
 export default function ingestExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "ingest_query",
 		label: "Ingest Query",
-		description: `统一详细查询。view=state/documents/analysis_input/slice/context_input/operation；slice 输出最多 ${DEFAULT_MAX_LINES} 行/${DEFAULT_MAX_BYTES} bytes，截断时减小 slice_size；context_input 截断时跳过该块。`,
+		description: "统一详细查询。view=state/documents/analysis_input/operation。",
 		promptSnippet: "Query detailed ingestion state and execution data",
 		parameters: Type.Object({
 			doc_id: Type.Optional(DocId),
 			view: StringEnum(QUERY_VIEWS),
-			cursor: Type.Optional(Type.Integer({ minimum: 1 })),
-			slice_size: Type.Optional(Type.Integer({ minimum: 1, description: "slice 查询的 UTF-8 字节数" })),
-			chunk_index: Type.Optional(Type.Integer({ minimum: 1 })),
 			operation: Type.Optional(StringEnum(["add", "cognify"] as const)),
 		}),
 		namespace,
@@ -89,9 +101,6 @@ export default function ingestExtension(pi: ExtensionAPI) {
 				queryDocuments(ctx.cwd, {
 					docId: params.doc_id,
 					view: params.view,
-					cursor: params.cursor,
-					sliceSize: params.slice_size,
-					chunkIndex: params.chunk_index,
 					operation: params.operation,
 				}),
 			);
@@ -101,9 +110,9 @@ export default function ingestExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "ingest_discover",
 		label: "Ingest Discover",
-		description: "工作流 stage 0。选择 inbox 文件（缺省取 mtime 最早），计算 sha256，创建或定位状态文件；支持 pdf/md/txt。返回精简状态。",
-		promptSnippet: "Discover or resume an inbox document",
-		parameters: Type.Object({ filename: Type.Optional(Type.String({ description: "inbox 中的完整文件名" })) }),
+		description: "工作流 stage 1。选择 inbox 文件（缺省取 mtime 最早）,支持 pdf/md/txt。",
+		promptSnippet: "选择 inbox 文件",
+		parameters: Type.Object({ filename: Type.Optional(Type.String({ description: "完整文件名" })) }),
 		namespace,
 		annotations: mutatingAnnotations,
 		executionMode: "sequential",
@@ -115,25 +124,39 @@ export default function ingestExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "ingest_convert",
 		label: "Ingest Convert",
-		description: "工作流 stage 1。MD/TXT 直接转换为 work/doc.md；PDF 接收 mineru_extract 生成的 Markdown 和可选图片目录并落盘。返回精简状态。",
-		promptSnippet: "Convert document text or MinerU output to Markdown",
-		parameters: Type.Object({
-			doc_id: DocId,
-			markdown: Type.Optional(Type.String({ description: "PDF 的 MinerU Markdown 文件路径" })),
-			images_dir: Type.Optional(Type.String({ description: "PDF 的 MinerU 图片目录" })),
-			truncated: Type.Optional(Type.Boolean({ description: "MinerU details.truncated 的值" })),
-			pages: Type.Optional(Type.Integer({ minimum: 1 })),
-		}),
+		description: "工作流 stage 2。MD/TXT 直接转换为 work/doc.md；PDF 自动调用 mineru_extract 并落盘 Markdown 和图片。返回精简状态。",
+		promptSnippet: "Convert documents and run MinerU for PDFs",
+		parameters: Type.Object({ doc_id: DocId }),
 		namespace,
-		annotations: mutatingAnnotations,
+		annotations: { ...mutatingAnnotations, openWorldHint: true },
 		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
+		async execute(_id, params, signal, _onUpdate, ctx) {
 			return run(ctx.cwd, () =>
-				convertDocument(ctx.cwd, params.doc_id, {
-					markdown: params.markdown,
-					imagesDir: params.images_dir,
-					truncated: params.truncated,
-					pages: params.pages,
+				convertDocument(ctx.cwd, params.doc_id, {}, async (source) => {
+					if (!ctx.tools.some((tool) => tool.name === "mineru_extract")) {
+						throw new Error("缺少 mineru_extract tool，无法转换 PDF");
+					}
+					const outcome = await ctx.executeTool(
+						"mineru_extract",
+						{ source, formula: true, table: true, language: "ch" },
+						{ signal },
+					);
+					const text = outcome.result.content
+						.filter((part) => part.type === "text")
+						.map((part) => part.text)
+						.join("\n");
+					if (outcome.isError) throw new Error(`mineru_extract 调用失败：${text || "未知错误"}`);
+					const details = outcome.result.details as
+						| { markdownFile?: unknown; outputDir?: unknown; truncated?: unknown }
+						| undefined;
+					if (typeof details?.markdownFile !== "string" || typeof details.outputDir !== "string") {
+						throw new Error("mineru_extract 返回结果缺少 markdownFile 或 outputDir");
+					}
+					return {
+						markdown: details.markdownFile,
+						imagesDir: path.join(details.outputDir, "images"),
+						truncated: details.truncated === true,
+					};
 				}),
 			);
 		},
@@ -142,7 +165,7 @@ export default function ingestExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "ingest_record_analysis",
 		label: "Ingest Record Analysis",
-		description: "工作流 stage 2。校验并冻结主 Agent 的标题、文号、正式发文属性、dataset 和规范名；也可在用户确认后恢复暂停。返回精简状态。",
+		description: "工作流 stage 3。校验并冻结主 Agent 的标题、文号、正式发文属性、dataset、规范名和分块基本方针；也可在用户确认后恢复暂停。",
 		promptSnippet: "Validate and freeze document semantic analysis",
 		parameters: Type.Object({
 			doc_id: DocId,
@@ -150,13 +173,9 @@ export default function ingestExtension(pi: ExtensionAPI) {
 				doc_no: Type.Optional(Type.String()),
 				is_official: Type.Boolean(),
 				title: Type.String(),
-				title_source: StringEnum(["extracted", "llm_generated"] as const),
-				contains_multiple_docs: Type.Optional(Type.Boolean()),
 				dataset: StringEnum(DATASETS),
-				dataset_reason: Type.Optional(Type.String()),
-				dataset_candidates: Type.Optional(Type.Array(Type.String())),
-				dataset_source: StringEnum(["llm", "user", "fallback_others"] as const),
 				canonical_name: Type.String({ description: "不超过 240 UTF-8 bytes 的规范名" }),
+				chunking_guideline: Type.String({ description: "本文档的分块基本方针，如按章节、小节或段落分块" }),
 			}),
 		}),
 		namespace,
@@ -170,7 +189,7 @@ export default function ingestExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "ingest_archive",
 		label: "Ingest Archive",
-		description: "工作流 stage 3。原子组装 kb/<dataset>/<规范名>/，归档原件、Markdown 和图片并初始化分块状态。返回精简状态。",
+		description: "工作流 stage 4。原子组装 kb/<dataset>/<规范名>/，归档原件、Markdown 和图片并初始化分块状态。",
 		promptSnippet: "Archive the analyzed document",
 		parameters: Type.Object({ doc_id: DocId }),
 		namespace,
@@ -182,74 +201,37 @@ export default function ingestExtension(pi: ExtensionAPI) {
 	});
 
 	pi.registerTool({
-		name: "ingest_write_chunks",
-		label: "Ingest Write Chunks",
-		description: "校验 Subagent 返回的 slice 内相对末行边界，转换为绝对行区间并追加 chunk；返回精简状态和 next_cursor。",
-		promptSnippet: "Validate semantic boundaries and write chunks",
-		parameters: Type.Object({
-			doc_id: DocId,
-			cursor: Type.Integer({ minimum: 1 }),
-			boundaries: Type.Array(Type.Integer({ minimum: 1 }), { minItems: 1 }),
-			slice_size: Type.Optional(Type.Integer({ minimum: 1 })),
-		}),
+		name: "ingest_chunk",
+		label: "Ingest Chunk",
+		description: "工作流 stage 5。完成文档分块，内部按 INGEST_SLICE_SIZE_KB 切片，调用 yy-chunker subagent 并注入 chunking_guideline。",
+		promptSnippet: "Complete document chunking inside the extension",
+		parameters: Type.Object({ doc_id: DocId }),
 		namespace,
-		annotations: mutatingAnnotations,
+		annotations: { ...mutatingAnnotations, openWorldHint: true },
 		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return run(ctx.cwd, () => writeChunks(ctx.cwd, params.doc_id, params.cursor, params.boundaries, params.slice_size));
+		async execute(_id, params, signal, _onUpdate, ctx) {
+			return run(ctx.cwd, () => chunkDocument(ctx.cwd, params.doc_id, subagentRunner(ctx, signal), signal));
 		},
 	});
 
 	pi.registerTool({
-		name: "ingest_chunk_fallback",
-		label: "Ingest Chunk Fallback",
-		description: "第二次分块失败后的兜底：取 slice 内最后一个空行切一刀；无空行则整个 slice 为一块。返回精简状态和 next_cursor。",
-		promptSnippet: "Write a deterministic fallback chunk",
-		parameters: Type.Object({
-			doc_id: DocId,
-			cursor: Type.Integer({ minimum: 1 }),
-			slice_end: Type.Integer({ minimum: 1 }),
-		}),
+		name: "ingest_contextualize",
+		label: "Ingest Contextualize",
+		description: "工作流 stage 6。一次性完成全部剩余语境增强：内部按 context_next 逐块构造输入、调用 yy-contextualizer、重试一次、失败跳过并逐块落盘。",
+		promptSnippet: "Complete contextual retrieval inside the extension",
+		parameters: Type.Object({ doc_id: DocId }),
 		namespace,
-		annotations: mutatingAnnotations,
+		annotations: { ...mutatingAnnotations, openWorldHint: true },
 		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return run(ctx.cwd, () => chunkFallback(ctx.cwd, params.doc_id, params.cursor, params.slice_end));
-		},
-	});
-
-	pi.registerTool({
-		name: "ingest_write_context",
-		label: "Ingest Write Context",
-		description: "将单行语境写入当前 chunk 开头并推进 context_next；强制取第一行并按 INGEST_CONTEXT_MAX_CHARS 截断。返回精简状态和 context_next。",
-		promptSnippet: "Write one generated chunk context",
-		parameters: Type.Object({ doc_id: DocId, chunk_index: Type.Integer({ minimum: 1 }), context: Type.String() }),
-		namespace,
-		annotations: mutatingAnnotations,
-		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return run(ctx.cwd, () => writeContext(ctx.cwd, params.doc_id, params.chunk_index, params.context));
-		},
-	});
-
-	pi.registerTool({
-		name: "ingest_skip_context",
-		label: "Ingest Skip Context",
-		description: "语境生成重试仍失败或输入截断时跳过当前块，保留原文并推进 context_next。返回精简状态和 context_next。",
-		promptSnippet: "Skip context generation for one chunk",
-		parameters: Type.Object({ doc_id: DocId, chunk_index: Type.Integer({ minimum: 1 }) }),
-		namespace,
-		annotations: mutatingAnnotations,
-		executionMode: "sequential",
-		async execute(_id, params, _signal, _onUpdate, ctx) {
-			return run(ctx.cwd, () => skipContext(ctx.cwd, params.doc_id, params.chunk_index));
+		async execute(_id, params, signal, _onUpdate, ctx) {
+			return run(ctx.cwd, () => contextualizeDocument(ctx.cwd, params.doc_id, subagentRunner(ctx, signal), signal));
 		},
 	});
 
 	pi.registerTool({
 		name: "ingest_pause",
 		label: "Ingest Pause",
-		description: "文号或 dataset 需要人工确认时，将文档置为 awaiting_user；用户回答后用 ingest_record_analysis 恢复。返回精简状态。",
+		description: "文号或 dataset 需要人工确认时，将文档置为 awaiting_user；用户回答后用 ingest_record_analysis 恢复。",
 		promptSnippet: "Pause ingestion for a required user decision",
 		parameters: Type.Object({
 			doc_id: DocId,
@@ -266,7 +248,7 @@ export default function ingestExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "ingest_fail",
 		label: "Ingest Fail",
-		description: "记录未处理异常、实际失败操作和错误摘要；stage 不前进。返回精简状态。",
+		description: "记录未处理异常、实际失败操作和错误摘要；stage 不前进。",
 		promptSnippet: "Record an ingestion failure",
 		parameters: Type.Object({
 			doc_id: DocId,

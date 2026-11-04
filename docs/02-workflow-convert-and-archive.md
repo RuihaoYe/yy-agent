@@ -17,7 +17,7 @@
 
 ### 参数
 
-沿用项目内 `mineru_extract` 扩展的默认值：
+`ingest_convert` 自动调用项目内的 `mineru_extract`，主 Agent 无需单独调用或传递产物路径。参数沿用该扩展的默认值：
 
 ```text
 ocr       = auto
@@ -164,8 +164,6 @@ extension              原扩展名
 doc_no                 最终采用的文号（可能为空）
 is_official            是否按正式发文处理
 title                  最终标题（清洗后）
-title_source           extracted | llm_generated
-contains_multiple_docs 疑似含多份发文/汇编（仅标注，不拆分）
 mineru_truncated / md_chars / md_heading_count / mineru_pages
 dataset                目标数据集
 canonical_name         规范名

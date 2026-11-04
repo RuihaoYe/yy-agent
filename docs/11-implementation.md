@@ -12,7 +12,7 @@
 | Subagent Extension | `extensions/subagent/` | 分块边界和语境生成 |
 | Cognee Extension | `extensions/cognee/` | stage 6–7 的 multipart add、pipeline 轮询、cognify |
 
-本地流程仅使用 Node.js 内置模块和 pi 提供的扩展 API，不调用 LLM 或 cognee。Python CLI 已移除。
+本地流程仅使用 Node.js 内置模块和 pi 提供的扩展 API；模型调用统一经过 Subagent Extension，cognee 仅通过 Cognee Extension 访问。Python CLI 已移除。
 
 ## 部署
 
@@ -37,15 +37,14 @@ pi \
 ## Ingest Extension 工具
 
 ```text
-ingest_query              统一查询 state/documents/analysis_input/slice/context_input/operation
+ingest_query              统一查询 state/documents/analysis_input/operation
 ingest_discover           选择 inbox 文件、计算 sha256、创建或定位状态
-ingest_convert            接收文本或 MinerU 产物，生成 work/doc.md
+ingest_convert            转换文本；PDF 自动调用 MinerU，生成 work/doc.md
 ingest_record_analysis    校验并冻结主 Agent 的语义判断
 ingest_archive            原子组装 kb 文档目录并归档原件
 ingest_write_chunks       校验 Subagent 边界并追加 chunk，返回 next_cursor
 ingest_chunk_fallback     最后空行兜底，保证 cursor 推进
-ingest_write_context      单行化、截断并逐块写入语境，返回 context_next
-ingest_skip_context       记录语境生成失败并保留原文
+ingest_contextualize      内部逐块调用 yy-contextualizer，自动重试、跳过、落盘并推进状态
 ingest_pause / ingest_fail        记录人工暂停或失败
 ```
 
@@ -58,12 +57,12 @@ cd extensions/ingest && npm install && npm run typecheck && npm test
 cd extensions/cognee && npm install && npm run typecheck && npm test
 ```
 
-离线测试覆盖完整 Markdown 流程、PDF 转换产物接收、切片连续性、无效边界、空行兜底、人工暂停恢复、归档冲突和语境跳过。Cognee 测试使用 mock server，不写正式知识库。
+离线测试覆盖完整 Markdown 流程、PDF 转换产物接收、切片连续性、无效边界、空行兜底、人工暂停恢复、归档冲突，以及语境自动重试、跳过和完成后续跑。Cognee 测试使用 mock server，不写正式知识库。
 
 ## 运行边界
 
-- 主 Agent 负责“按顺序执行”，Extension 负责各步校验；尚不是无人值守单命令流水线。
+- 主 Agent 负责按顺序调用阶段工具；分块和语境增强的切片/逐块进度、模型调用、校验及落盘由 Extension 内部完成。尚不是无人值守单命令流水线。
 - 本项目为单人使用，只保证单个 pi 进程内的文件修改串行化；不提供跨进程文件锁，不支持多个终端同时 ingest。
-- slice 输出若被截断，减小 slice 后重试；context 输出若被截断，该块跳过语境。两种情况都不能把残缺内容交给 Subagent。
+- 分块与语境输入由 Extension 内部读取，主 Agent 无需处理 slice/context 查询的展示截断。
 - cognify 和状态均为 dataset 级，不做单文档烟测。
 - stage 不回退；409 和重做仍需人工清理旧数据。

@@ -51,16 +51,15 @@ system prompt（扩展注入 + `AGENTS.md` 中的 dataset 描述）负责把第 
 | 工具 | 入参 | 返回 / 副作用 |
 | --- | --- | --- |
 | `ingest_discover` | `filename?` | 选文件（缺省取 mtime 最早）、sha256、doc_id、格式检查、去重检查；格式不支持则报错，文件留 inbox |
-| `ingest_convert` | `doc_id` | `.md`/`.txt` 复制为 `doc.md`；`.pdf` 接收主 agent 调用 `mineru_extract` 生成的产物；记录质量指标 |
+| `ingest_convert` | `doc_id` | `.md`/`.txt` 复制为 `doc.md`；`.pdf` 自动调用 `mineru_extract` 并落盘产物；记录质量指标 |
 | `ingest_record_analysis` | `doc_id, fields` | 写状态文件；**校验 stage 只前进、已冻结字段不可变**，违规则拒绝 |
 | `ingest_archive` | `doc_id` | 校验 dataset 和规范名，建 `kb/<dataset>/<规范名>/`、移动 md/原件/图片、改写图片引用为 `_assets/` |
-| `ingest_write_chunks` | `doc_id, cursor, boundaries, slice_size?` | 校验并换算 Subagent 边界，落盘 `_chunks/`；返回精简状态和 `next_cursor` |
-| `ingest_chunk_fallback` | `doc_id, cursor, slice_end` | 最后空行兜底；无空行则整 slice 为一块；返回精简状态和 `next_cursor` |
-| `ingest_write_context` / `ingest_skip_context` | `doc_id, chunk_index, context?` | 写入语境或保留原文并跳过；返回精简状态和 `context_next` |
+| `ingest_chunk` | `doc_id` | 扩展内部切片、调用分块 Subagent、校验、兜底并逐片落盘；返回精简状态 |
+| `ingest_contextualize` | `doc_id` | 扩展内部逐块调用语境 Subagent，自动重试、跳过、落盘并推进状态；返回精简状态 |
 | `ingest_add` | `doc_id` | 组装 multipart 上传并轮询 `add_pipeline`；完整结果存入状态供查询 |
 | `ingest_cognify` | `doc_id` | 调 `cognify` 并轮询至完成/超时；完整结果存入状态供查询 |
 | `ingest_pause` / `ingest_fail` | `doc_id` 等 | 记录人工暂停或失败，不推进 stage |
-| `ingest_query` | `view, doc_id?` 及视图参数 | 查询 `state/documents/analysis_input/slice/context_input/operation`，详细数据位于 `result` |
+| `ingest_query` | `view, doc_id?` 及视图参数 | 查询 `state/documents/analysis_input/operation`，详细数据位于 `result` |
 
 ---
 
@@ -114,11 +113,12 @@ while stage < 4:
 - 兜底语义（补全 v1 问题 13）：取 slice 内最后一个空行 `k`，块 = `[cursor, k]`，新 `cursor = k + 1`；slice 内无空行则整 slice 为一块，`cursor = slice_end + 1`。
 - 自检简报：主 agent 向用户一行汇报块数与最大块字数；单块 >5000 汉字时提示但**不暂停**。
 
-### stage 5：语境生成【subagent 逐块 + 扩展清洗落盘】
+### stage 5：语境生成【扩展编排 + subagent 逐块】
 
-- 主 agent 不读 chunk 全文：对每个块派 subagent，prompt 结构同 v1（固定前缀：标题 + 头部 5000 **字符** + 尾部 1000 **字符**节选，`<chunk>` 置最后）。单位统一为**字符**（修正 v1 问题 8）。
-- subagent 输出：一句语境说明。`ingest_write_context` 落盘前强制单行 + ≤80 字符截断（吸收 v1 问题 19）。
-- 逐块落盘，状态文件记 `context_next`（续跑从该块继续，吸收 v1 问题 16）；失败重试一次，再失败记 `context_skipped`，流程不中止。
+- 主 agent 只调用一次 `ingest_contextualize(doc_id)`，不读 chunk 全文、不直接派 subagent、不管理逐块游标。
+- 扩展从 `context_next` 开始逐块构造 prompt（固定前缀：标题 + 头部 5000 **字符** + 尾部 1000 **字符**节选，`<chunk>` 置最后），调用 `yy-contextualizer`。单位统一为**字符**（修正 v1 问题 8）。
+- subagent 输出一句语境说明；扩展落盘前强制单行 + ≤80 字符截断（吸收 v1 问题 19）。
+- 扩展逐块落盘并推进状态文件中的 `context_next`（续跑从该块继续，吸收 v1 问题 16）；失败重试一次，再失败记 `context_skipped`，流程不中止。
 - 并发派块是后续优化项，v2 仍按块号 1→N 串行。
 
 ### stage 6–7：入库【扩展，零 LLM】
@@ -171,9 +171,8 @@ while stage < 4:
 doc_id, sha256, original_filename, extension
 # 状态机
 stage, status(active|awaiting_user|failed|done), reason?, error_stage?, error_message?
-# stage 2 产出（冻结）
-doc_no, is_official, title, title_source, contains_multiple_docs,
-dataset, dataset_reason, dataset_candidates, dataset_source, canonical_name, archive_dir
+# stage 2 产出（只记录最终结果并冻结；候选、理由、来源等过程信息不落盘）
+doc_no, is_official, title, dataset, canonical_name, chunking_guideline, archive_dir
 # stage 1 质量
 mineru_truncated, md_chars, md_heading_count, mineru_pages
 # stage 4

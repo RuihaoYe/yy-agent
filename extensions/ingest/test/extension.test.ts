@@ -11,12 +11,21 @@ interface ToolResult {
 	details?: Record<string, unknown>;
 }
 
+interface ToolContext {
+	cwd: string;
+	tools: { name: string }[];
+	executeTool: (
+		name: string,
+		params: Record<string, unknown>,
+	) => Promise<{ isError?: boolean; result: { content: { type: string; text: string }[] } }>;
+}
+
 type Execute = (
 	id: string,
 	params: Record<string, unknown>,
 	signal: AbortSignal,
 	onUpdate: undefined,
-	ctx: { cwd: string },
+	ctx: ToolContext,
 ) => Promise<ToolResult>;
 
 function registeredTools() {
@@ -33,7 +42,15 @@ function registeredTools() {
 async function call(tools: Map<string, Execute>, root: string, name: string, params: Record<string, unknown>) {
 	const execute = tools.get(name);
 	assert(execute, `missing tool ${name}`);
-	const result = await execute("test", params, new AbortController().signal, undefined, { cwd: root });
+	const result = await execute("test", params, new AbortController().signal, undefined, {
+		cwd: root,
+		tools: [{ name: "subagent" }],
+		async executeTool(toolName, toolParams) {
+			assert.equal(toolName, "subagent");
+			const text = toolParams.agent === "yy-chunker" ? "[3]" : "示例文档正文语境";
+			return { result: { content: [{ type: "text", text }] } };
+		},
+	});
 	assert(result.details);
 	return result as ToolResult & { details: Record<string, unknown> };
 }
@@ -44,7 +61,17 @@ test("tools return compact status and ingest_query returns detailed data", async
 		await mkdir(path.join(root, "inbox"));
 		await writeFile(path.join(root, "inbox", "示例.md"), "# 示例\n\n正文\n", "utf8");
 		const tools = registeredTools();
-		for (const removed of ["ingest_status", "ingest_list", "ingest_analyze_input", "ingest_slice", "ingest_context_input"]) {
+		for (const removed of [
+			"ingest_status",
+			"ingest_list",
+			"ingest_analyze_input",
+			"ingest_slice",
+			"ingest_context_input",
+			"ingest_write_chunks",
+			"ingest_chunk_fallback",
+			"ingest_write_context",
+			"ingest_skip_context",
+		]) {
 			assert.equal(tools.has(removed), false);
 		}
 
@@ -53,7 +80,7 @@ test("tools return compact status and ingest_query returns detailed data", async
 		assert.deepEqual(discovered.details, {
 			ok: true,
 			doc_id: discovered.details.doc_id,
-			stage: 0,
+			stage: 1,
 			status: "active",
 			output_truncated: false,
 		});
@@ -64,11 +91,11 @@ test("tools return compact status and ingest_query returns detailed data", async
 		assert.equal(documents.details.view, "documents");
 		assert.equal((documents.details.result as unknown[]).length, 1);
 		const initial = await call(tools, root, "ingest_query", { doc_id: docId, view: "state" });
-		assert.equal((initial.details.result as Record<string, unknown>).stage, 0);
+		assert.equal((initial.details.result as Record<string, unknown>).stage, 1);
 
 		const converted = await call(tools, root, "ingest_convert", { doc_id: docId });
 		assert.deepEqual(Object.keys(converted.details).sort(), ["doc_id", "ok", "output_truncated", "stage", "status"]);
-		assert.equal(converted.details.stage, 1);
+		assert.equal(converted.details.stage, 2);
 		const analysis = await call(tools, root, "ingest_query", { doc_id: docId, view: "analysis_input" });
 		assert.match((analysis.details.result as Record<string, unknown>).head as string, /^# 示例/);
 
@@ -78,38 +105,22 @@ test("tools return compact status and ingest_query returns detailed data", async
 				doc_no: "",
 				is_official: false,
 				title: "示例",
-				title_source: "extracted",
 				dataset: "my",
-				dataset_source: "llm",
 				canonical_name: "示例",
+				chunking_guideline: "按段落分块",
 			},
 		});
-		assert.equal(recorded.details.stage, 2);
+		assert.equal(recorded.details.stage, 3);
 		const archived = await call(tools, root, "ingest_archive", { doc_id: docId });
-		assert.equal(archived.details.stage, 3);
+		assert.equal(archived.details.stage, 4);
 
-		const sliced = await call(tools, root, "ingest_query", { doc_id: docId, view: "slice", cursor: 1 });
-		const slice = sliced.details.result as Record<string, unknown>;
-		assert.match(slice.slice_text as string, /正文/);
-		const chunked = await call(tools, root, "ingest_write_chunks", {
-			doc_id: docId,
-			cursor: 1,
-			boundaries: [slice.slice_lines],
-		});
-		assert.deepEqual(Object.keys(chunked.details).sort(), ["doc_id", "next_cursor", "ok", "output_truncated", "stage", "status"]);
-		assert.equal(chunked.details.stage, 4);
-		assert.equal(chunked.details.next_cursor, 4);
+		const chunked = await call(tools, root, "ingest_chunk", { doc_id: docId });
+		assert.deepEqual(Object.keys(chunked.details).sort(), ["doc_id", "ok", "output_truncated", "stage", "status"]);
+		assert.equal(chunked.details.stage, 5);
 
-		const contextInput = await call(tools, root, "ingest_query", { doc_id: docId, view: "context_input", chunk_index: 1 });
-		assert.match((contextInput.details.result as Record<string, unknown>).chunk as string, /正文/);
-		const contextualized = await call(tools, root, "ingest_write_context", {
-			doc_id: docId,
-			chunk_index: 1,
-			context: "示例文档正文语境",
-		});
-		assert.deepEqual(Object.keys(contextualized.details).sort(), ["context_next", "doc_id", "ok", "output_truncated", "stage", "status"]);
-		assert.equal(contextualized.details.stage, 5);
-		assert.equal(contextualized.details.context_next, 2);
+		const contextualized = await call(tools, root, "ingest_contextualize", { doc_id: docId });
+		assert.deepEqual(Object.keys(contextualized.details).sort(), ["doc_id", "ok", "output_truncated", "stage", "status"]);
+		assert.equal(contextualized.details.stage, 6);
 
 		const operation = await call(tools, root, "ingest_query", { doc_id: docId, view: "operation", operation: "add" });
 		assert.equal(operation.details.result, null);

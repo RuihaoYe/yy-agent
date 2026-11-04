@@ -38,11 +38,14 @@ export async function discoverDocument(root: string, filename?: string) {
 		fail(`无法读取 inbox 目录 ${inbox}：${errorMessage(error)}`);
 	}
 	let candidates = entries.filter((entry) => entry.isFile() && !entry.name.startsWith("."));
+	if (candidates.length === 0) fail("inbox 中没有可处理的文件");
+
 	if (filename !== undefined) {
 		candidates = candidates.filter((entry) => entry.name === filename);
 		if (candidates.length === 0) fail(`inbox 中找不到指定文件：${filename}`);
 	}
-	if (candidates.length === 0) fail("inbox 中没有可处理的文件");
+
+	// 每次都执行一次排序，取最早的文件
 	const withStats = await Promise.all(
 		candidates.map(async (entry) => {
 			const file = path.join(inbox, entry.name);
@@ -51,10 +54,12 @@ export async function discoverDocument(root: string, filename?: string) {
 	);
 	withStats.sort((a, b) => (a.mtimeNs === b.mtimeNs ? a.name.localeCompare(b.name) : a.mtimeNs < b.mtimeNs ? -1 : 1));
 	const source = withStats[0].file;
+
 	const extension = path.extname(source).toLowerCase();
 	if (!SUPPORTED_EXTENSIONS.has(extension)) {
 		fail(`不支持 ${extension || "(无扩展名)"}；当前仅支持 pdf / md / txt，请先手动转换为 md 后重新投放。文件仍保留在 inbox`);
 	}
+
 	const sha256 = await sha256File(source);
 	const docId = sha256.slice(0, 12);
 	const result = await withDocumentQueue(root, docId, async () => {
@@ -71,7 +76,7 @@ export async function discoverDocument(root: string, filename?: string) {
 			original_filename: path.basename(source),
 			extension,
 			source_path: relative(root, source),
-			stage: 0,
+			stage: 1,
 			status: "active",
 			context_next: 1,
 			context_skipped: [],
@@ -79,33 +84,40 @@ export async function discoverDocument(root: string, filename?: string) {
 		await writeState(root, state);
 		return { doc_id: docId, resume: false, source: relative(root, source), state };
 	});
-	const preview = !result.resume && [".md", ".txt"].includes(extension) ? chars(await textOf(source)).slice(0, 500).join("") : undefined;
-	return { ...result, ...(preview !== undefined ? { preview } : {}) };
+	return result;
 }
 
 export async function convertDocument(
 	root: string,
 	docId: string,
 	options: { markdown?: string; imagesDir?: string; truncated?: boolean; pages?: number } = {},
+	extractPdf?: (source: string) => Promise<{ markdown: string; imagesDir?: string; truncated?: boolean }>,
 ) {
 	return withDocumentQueue(root, docId, async () => {
 		const state = await readWorkflowState(root, docId);
-		if (state.stage > 1) return { doc_id: docId, already_completed: true, state };
-		requireStage(state, 0);
+		if (state.stage > 2) return { doc_id: docId, already_completed: true, state };
+		requireStage(state, 1);
 		ensureActive(state);
+
 		const source = path.join(root, requiredString(state, "source_path"));
 		if (!(await pathExists(source))) fail(`源文件不存在：${source}`);
 		const work = workDir(root, docId);
 		const destination = path.join(work, "doc.md");
 		const imagesDestination = path.join(work, "images");
+		let conversionOptions = options;
 		if (state.extension === ".pdf") {
-			if (!options.markdown) fail("PDF 需要主 Agent 先调用 mineru_extract，再传 markdown 和可选 images_dir");
-			const markdown = path.resolve(options.markdown);
+			if (!conversionOptions.markdown) {
+				if (!extractPdf) fail("PDF 缺少 MinerU 转换器");
+				conversionOptions = { ...conversionOptions, ...(await extractPdf(source)) };
+			}
+			const markdownOption = conversionOptions.markdown;
+			if (!markdownOption) fail("MinerU 转换结果缺少 Markdown 文件");
+			const markdown = path.resolve(markdownOption);
 			if (!(await pathExists(markdown))) fail(`MinerU Markdown 不存在：${markdown}`);
 			await cp(markdown, destination);
 			await rm(imagesDestination, { recursive: true, force: true });
-			if (options.imagesDir) {
-				const images = path.resolve(options.imagesDir);
+			if (conversionOptions.imagesDir) {
+				const images = path.resolve(conversionOptions.imagesDir);
 				if (!(await pathExists(images))) fail(`MinerU 图片目录不存在：${images}`);
 				await cp(images, imagesDestination, { recursive: true });
 			}
@@ -115,12 +127,12 @@ export async function convertDocument(
 			await writeFile(destination, raw);
 		}
 		const content = await textOf(destination);
-		state.stage = 1;
+		state.stage = 2;
 		state.status = "active";
 		state.md_chars = chars(content).length;
 		state.md_heading_count = content.split(/\r\n|\r|\n/).filter((line) => /^#{1,6}\s+/.test(line)).length;
-		state.mineru_truncated = options.truncated === true;
-		state.mineru_pages = options.pages ?? null;
+		state.mineru_truncated = conversionOptions.truncated === true;
+		state.mineru_pages = conversionOptions.pages ?? null;
 		clearFailure(state);
 		await writeState(root, state);
 		return { doc_id: docId, markdown: relative(root, destination), state };

@@ -1,18 +1,13 @@
 import { getAnalysisInput } from "./analysis.ts";
-import { sliceDocument } from "./chunking.ts";
 import { readWorkflowState, fail } from "./common.ts";
-import { getContextInput } from "./context.ts";
 import { listDocuments } from "./status.ts";
 
-export const QUERY_VIEWS = ["state", "documents", "analysis_input", "slice", "context_input", "operation"] as const;
+export const QUERY_VIEWS = ["state", "documents", "analysis_input", "operation"] as const;
 export type QueryView = (typeof QUERY_VIEWS)[number];
 
 export interface QueryOptions {
 	docId?: string;
 	view: QueryView;
-	cursor?: number;
-	sliceSize?: number;
-	chunkIndex?: number;
 	operation?: "add" | "cognify";
 }
 
@@ -32,14 +27,6 @@ export async function queryDocuments(root: string, options: QueryOptions) {
 			break;
 		case "analysis_input":
 			result = await getAnalysisInput(root, requiredDocId(options.docId));
-			break;
-		case "slice":
-			if (options.cursor === undefined) fail("slice 查询需要 cursor");
-			result = await sliceDocument(root, requiredDocId(options.docId), options.cursor, options.sliceSize);
-			break;
-		case "context_input":
-			if (options.chunkIndex === undefined) fail("context_input 查询需要 chunk_index");
-			result = await getContextInput(root, requiredDocId(options.docId), options.chunkIndex);
 			break;
 		case "operation": {
 			if (!options.operation) fail("operation 查询需要 operation=add 或 operation=cognify");

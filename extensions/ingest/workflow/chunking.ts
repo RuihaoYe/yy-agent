@@ -156,12 +156,12 @@ export async function chunkFallback(root: string, docId: string, cursor: number,
 	return appendChunks(root, docId, [[cursor, end]], true);
 }
 
+/**
+ * 组装分块任务输入。角色与输出契约由 yy-chunker agent 的 system prompt 定义，
+ * 这里只投递任务数据：分块方针与文本 slice。
+ */
 export function buildChunkPrompt(guideline: string, sliceText: string): string {
-	return `你是文档逻辑分块器。遵循本文档的分块基本方针，根据语义完整性划分下面的文本，返回每个 chunk 最后一行的相对行号。
-只输出 JSON 数组，例如 [5,24,30]；数组至少一项，严格递增，1-based，闭区间。
-不要输出解释，不要改写文本。若已标明 EOF，最后一个边界必须是 slice 末行。
-
-<CHUNKING_GUIDELINE>
+	return `<CHUNKING_GUIDELINE>
 ${guideline}
 </CHUNKING_GUIDELINE>
 

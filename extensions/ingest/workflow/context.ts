@@ -50,6 +50,10 @@ export async function getContextInput(root: string, docId: string, chunkIndex: n
 	return contextInput(root, await readWorkflowState(root, docId), chunkIndex);
 }
 
+/**
+ * 组装语境增强任务输入。角色与输出契约由 yy-contextualizer agent 的 system prompt 定义，
+ * 这里只投递任务数据：文档（全文或首尾节选）与目标片段。
+ */
 export function buildContextPrompt(input: Awaited<ReturnType<typeof getContextInput>>): string {
 	return `<document>
 标题：${input.title ?? ""}
@@ -62,10 +66,7 @@ ${input.tail}
 
 <chunk>
 ${input.chunk}
-</chunk>
-
-请写出一句简短的中文语境说明，把该片段放回整篇文档的语境中，用于提升检索召回。
-要求：不超过80个汉字；包含文档标题、片段位置、具体主题；只输出单行语境，不要前缀、引号或解释。`;
+</chunk>`;
 }
 
 function finishContextIfNeeded(state: WorkflowState): void {

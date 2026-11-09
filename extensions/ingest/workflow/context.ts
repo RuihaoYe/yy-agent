@@ -56,8 +56,8 @@ export async function getContextInput(root: string, docId: string, chunkIndex: n
  */
 export function buildContextPrompt(input: Awaited<ReturnType<typeof getContextInput>>): string {
 	return `<document>
-标题：${input.title ?? ""}
-文号：${input.doc_no}
+Title: ${input.title ?? ""}
+DocNo: ${input.doc_no}
 ${input.is_excerpt ? "以下仅为文档的头部与尾部节选，非全文" : ""}
 ${input.head}
 ${input.is_excerpt ? "……（中间内容省略）……" : ""}

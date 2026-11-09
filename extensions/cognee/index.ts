@@ -3,17 +3,34 @@ import { Type } from "typebox";
 import {
 	addDocument,
 	cognifyDocument,
+	CogneeClient,
 	loadProjectEnv,
 	readIngestState,
 	type IngestState,
 	type OperationDetails,
 } from "./ingest.ts";
+import { searchKnowledge, queryKnowledge, type RecallItem, type RetrievalParams } from "./query.ts";
 
 const DocIdParams = Type.Object({
 	doc_id: Type.String({
 		pattern: "^[a-f0-9]{12}$",
 		description: "文档 ID：源文件 sha256 的前 12 位小写十六进制字符",
 	}),
+});
+
+const RetrievalParamsSchema = Type.Object({
+	query: Type.String({ description: "检索或提问内容" }),
+	datasets: Type.Optional(
+		Type.Array(Type.Union([Type.Literal("my"), Type.Literal("tzvtc-fw"), Type.Literal("others")]), {
+			description: "限定检索的数据集；省略时搜索所有可访问的数据集",
+		}),
+	),
+	search_type: Type.Optional(
+		Type.String({
+			description:
+				"检索策略，如 CHUNKS / SUMMARIES / GRAPH_COMPLETION / RAG_COMPLETION / HYBRID_COMPLETION；省略时 cognee 自动路由",
+		}),
+	),
 });
 
 const namespace = {
@@ -34,12 +51,33 @@ function operationResult(details: OperationDetails, state: IngestState): AgentTo
 	return { content: [{ type: "text", text: JSON.stringify(compact, null, 2) }], details: compact };
 }
 
+const cogneeNamespace = {
+	name: "cognee",
+	description: "Knowledge base retrieval against cognee",
+	instructions:
+		"cognee_search performs raw retrieval (chunks/entities with scores and sources, no LLM synthesis). cognee_query asks a natural-language question and returns an LLM-completed answer grounded in retrieved content. Prefer cognee_search when you need exact citations, cognee_query when you need a synthesized answer.",
+};
+
+function compactRecallItem(item: RecallItem) {
+	return {
+		kind: item.kind,
+		score: item.score,
+		dataset: item.dataset_name,
+		document: item.metadata?.document_name,
+		text: item.text,
+	};
+}
+
+function toolResult(details: Record<string, unknown>): AgentToolResult<Record<string, unknown>> {
+	return { content: [{ type: "text", text: JSON.stringify(details, null, 2) }], details };
+}
+
 export default function cogneeExtension(pi: ExtensionAPI) {
 	pi.registerTool({
 		name: "ingest_add",
 		label: "Cognee Add",
 		description:
-			"工作流 stage 7。读取 .ingest/<doc_id>.json，校验并上传 kb/<dataset>/<规范名>/_chunks/ 中全部 chunk；等待 add_pipeline 完成后推进状态。仅返回 ok/doc_id/dataset/stage/status，完整执行结果用 ingest_query(view=operation, operation=add) 查询。",
+			"Ingest 工作流 stage 7。读取 .ingest/<doc_id>.json，校验并上传 kb/<dataset>/<规范名>/_chunks/ 中全部 chunk；等待 add_pipeline 完成后推进状态。仅返回 ok/doc_id/dataset/stage/status，完整执行结果用 ingest_query(view=operation, operation=add) 查询。",
 		promptSnippet: "Upload contextualized chunks to cognee and wait for add_pipeline",
 		promptGuidelines: [
 			"仅在文档已经完成 contextualize(stage 6) 后调用 ingest_add。",
@@ -62,7 +100,7 @@ export default function cogneeExtension(pi: ExtensionAPI) {
 		name: "ingest_cognify",
 		label: "Cognee Cognify",
 		description:
-			"工作流 stage 8。对状态文件中的 dataset 调用 cognee /cognify；轮询 cognify_pipeline 至完成或失败后写入状态。仅返回 ok/doc_id/dataset/stage/status，完整执行结果用 ingest_query(view=operation, operation=cognify) 查询。该操作是 dataset 级的。",
+			"Ingest 工作流 stage 8。对状态文件中的 dataset 调用 cognee /cognify；轮询 cognify_pipeline 至完成或失败后写入状态。仅返回 ok/doc_id/dataset/stage/status，完整执行结果用 ingest_query(view=operation, operation=cognify) 查询。该操作是 dataset 级的。",
 		promptSnippet: "Cognify the document dataset and wait for completion",
 		promptGuidelines: [
 			"仅在 ingest_add 已完成(stage 7) 后调用 ingest_cognify。",
@@ -78,6 +116,56 @@ export default function cogneeExtension(pi: ExtensionAPI) {
 				onUpdate?.({ content: [{ type: "text", text: `cognee cognify: ${partial.status}` }], details: partial });
 			});
 			return operationResult(details, await readIngestState(ctx.cwd, params.doc_id));
+		},
+	});
+
+	pi.registerTool({
+		name: "cognee_search",
+		label: "Cognee Search",
+		description:
+			"在 cognee 知识库中做原始检索：按相关性返回原始 chunk/实体及其评分与出处，不做 LLM 综合。对应 cognee POST /api/v1/recall；search_type 省略时 cognee 按规则自动路由。需要精确引用原文时使用本工具。",
+		promptSnippet: "Raw retrieval of relevant chunks/entities with scores and sources",
+		parameters: RetrievalParamsSchema,
+		namespace: cogneeNamespace,
+		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+		executionMode: "sequential",
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			await loadProjectEnv(ctx.cwd);
+			const retrieval: RetrievalParams = { query: params.query, datasets: params.datasets, searchType: params.search_type };
+			const items = await searchKnowledge(new CogneeClient(), retrieval, signal);
+			const results = items.map(compactRecallItem);
+			return toolResult({
+				ok: true,
+				query: params.query,
+				datasets: params.datasets ?? null,
+				search_type: params.search_type ?? null,
+				count: results.length,
+				results,
+			});
+		},
+	});
+
+	pi.registerTool({
+		name: "cognee_query",
+		label: "Cognee Query",
+		description:
+			"对 cognee 知识库做自然语言问答：基于检索到的内容返回 LLM 综合回答。对应 cognee POST /api/v1/search，默认 HYBRID_COMPLETION（passages + 实体 + 回答）。需要逐条出处时使用 cognee_search。",
+		promptSnippet: "Natural-language question answering over the knowledge base",
+		parameters: RetrievalParamsSchema,
+		namespace: cogneeNamespace,
+		annotations: { readOnlyHint: true, destructiveHint: false, idempotentHint: true, openWorldHint: true },
+		executionMode: "sequential",
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			await loadProjectEnv(ctx.cwd);
+			const retrieval: RetrievalParams = { query: params.query, datasets: params.datasets, searchType: params.search_type };
+			const answers = await queryKnowledge(new CogneeClient(), retrieval, signal);
+			return toolResult({
+				ok: true,
+				query: params.query,
+				datasets: params.datasets ?? null,
+				search_type: params.search_type ?? "HYBRID_COMPLETION",
+				answers,
+			});
 		},
 	});
 }

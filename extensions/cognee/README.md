@@ -17,6 +17,13 @@ contextualize(5) → ingest_add → add(6) → ingest_cognify → cognify(7) / d
 
 `add` 失败只重试 `ingest_add`；`cognify` 失败或超时只重试 `ingest_cognify`。409 不会自动删除或覆盖旧数据。
 
+## 检索工具
+
+- `cognee_search({ query, datasets?, search_type? })`：原始检索，返回相关 chunk/实体及其相关性评分与出处（文档名、数据集），不做 LLM 综合。对应 `POST /api/v1/recall`；`search_type` 省略时 cognee 按规则自动路由。
+- `cognee_query({ query, datasets?, search_type? })`：自然语言问答，基于检索内容返回 LLM 综合回答。对应 `POST /api/v1/search`，默认 `HYBRID_COMPLETION`。
+
+`datasets` 省略时搜索所有可访问的数据集；合法值为 `my`、`tzvtc-fw`、`others`。需要精确引用原文时用 `cognee_search`，需要综合回答时用 `cognee_query`。
+
 ## 配置
 
 环境变量（运行时环境或项目 `.env`，已存在的进程环境变量优先）：

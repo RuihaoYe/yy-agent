@@ -341,7 +341,7 @@ export class CogneeClient {
 	private readonly datasetIds = new Map<string, string>();
 
 	constructor(options: ClientOptions = {}) {
-		this.baseUrl = (options.baseUrl ?? process.env.COGNEE_API_URL ?? "http://192.168.2.30:8000").replace(/\/+$/, "");
+		this.baseUrl = (options.baseUrl ?? process.env.COGNEE_API_URL ?? "http://localhost:8000").replace(/\/+$/, "");
 		this.apiToken = options.apiToken ?? process.env.COGNEE_API_TOKEN;
 		this.fetchImpl = options.fetchImpl ?? fetch;
 		this.pollIntervalMs = options.pollIntervalMs ?? DEFAULT_POLL_INTERVAL_MS;
@@ -358,6 +358,15 @@ export class CogneeClient {
 			throw new CogneeApiError(response.status, `cognee HTTP ${response.status} ${response.statusText}${body ? `：${body}` : ""}`);
 		}
 		return (await response.json()) as T;
+	}
+
+	/** POST a JSON body to an /api/v1 endpoint; used by retrieval operations in query.ts. */
+	async postJson<T>(endpoint: string, body: unknown, signal?: AbortSignal): Promise<T> {
+		return this.request<T>(
+			endpoint,
+			{ method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(body) },
+			signal,
+		);
 	}
 
 	async resolveDatasetId(dataset: Dataset, signal?: AbortSignal): Promise<string> {
@@ -393,8 +402,7 @@ export class CogneeClient {
 		return this.request<PipelineRunInfo>("/api/v1/add", { method: "POST", body: form }, signal);
 	}
 
-	async cognify(dataset: Dataset, customPrompt: string | undefined, signal?: AbortSignal): Promise<Record<string, PipelineRunInfo>> {
-		const body: Record<string, unknown> = { datasets: [dataset], runInBackground: true };
+	async cognify(dataset: Dataset, customPrompt: string | undefined, signal?: AbortSignal): Promise<Record<string, PipelineRunInfo>> {		const body: Record<string, unknown> = { datasets: [dataset], runInBackground: true };
 		if (customPrompt !== undefined) body.customPrompt = customPrompt;
 		return this.request<Record<string, PipelineRunInfo>>(
 			"/api/v1/cognify",

@@ -205,6 +205,7 @@ export default function ingestExtension(pi: ExtensionAPI) {
 					return {
 						markdown: details.markdownFile,
 						imagesDir: path.join(details.outputDir, "images"),
+						outputDir: details.outputDir,
 						truncated: details.truncated === true,
 					};
 				}),

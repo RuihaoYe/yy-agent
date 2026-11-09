@@ -90,8 +90,8 @@ export async function discoverDocument(root: string, filename?: string) {
 export async function convertDocument(
 	root: string,
 	docId: string,
-	options: { markdown?: string; imagesDir?: string; truncated?: boolean; pages?: number } = {},
-	extractPdf?: (source: string) => Promise<{ markdown: string; imagesDir?: string; truncated?: boolean }>,
+	options: { markdown?: string; imagesDir?: string; outputDir?: string; truncated?: boolean; pages?: number } = {},
+	extractPdf?: (source: string) => Promise<{ markdown: string; imagesDir?: string; outputDir?: string; truncated?: boolean }>,
 ) {
 	return withDocumentQueue(root, docId, async () => {
 		const state = await readWorkflowState(root, docId);
@@ -120,6 +120,10 @@ export async function convertDocument(
 				const images = path.resolve(conversionOptions.imagesDir);
 				if (!(await pathExists(images))) fail(`MinerU 图片目录不存在：${images}`);
 				await cp(images, imagesDestination, { recursive: true });
+			}
+			// 产物已完整复制进 work 目录，清理 MinerU 在源文件旁留下的 .extracted 目录
+			if (conversionOptions.outputDir) {
+				await rm(path.resolve(conversionOptions.outputDir), { recursive: true, force: true });
 			}
 		} else {
 			let raw = await readFile(source);

@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdtemp, mkdir, readFile, readdir, rm, stat, writeFile } from "node:fs/promises";
+import { access } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -16,6 +17,15 @@ import {
 	recordAnalysis,
 	writeChunks,
 } from "../workflow.ts";
+
+async function exists(file: string) {
+	try {
+		await access(file);
+		return true;
+	} catch {
+		return false;
+	}
+}
 
 async function fixture() {
 	const root = await mkdtemp(path.join(os.tmpdir(), "pi-ingest-test-"));
@@ -248,6 +258,27 @@ test("PDF convert invokes MinerU automatically", async () => {
 		assert.equal(result.state.mineru_truncated, true);
 		assert.equal(result.state.mineru_pages, 3);
 		assert.equal(await readFile(path.join(root, ".ingest", "work", discovered.doc_id, "doc.md"), "utf8"), "# PDF 标题\n\n![图](images/p1.jpg)\n");
+	} finally {
+		await rm(root, { recursive: true, force: true });
+	}
+});
+
+test("PDF convert cleans up MinerU outputDir after copying", async () => {
+	const root = await fixture();
+	try {
+		await writeFile(path.join(root, "inbox", "文件.pdf"), "%PDF-test");
+		const discovered = await discoverDocument(root, "文件.pdf");
+		const outputDir = path.join(root, "inbox", "文件.extracted");
+		await mkdir(path.join(outputDir, "images"), { recursive: true });
+		await writeFile(path.join(outputDir, "文件.md"), "# PDF 标题\n\n![图](images/p1.jpg)\n", "utf8");
+		await writeFile(path.join(outputDir, "images", "p1.jpg"), "image");
+		const result = await convertDocument(root, discovered.doc_id, {}, async () => ({
+			markdown: path.join(outputDir, "文件.md"),
+			imagesDir: path.join(outputDir, "images"),
+			outputDir,
+		}));
+		assert.equal(await exists(path.join(root, ".ingest", "work", discovered.doc_id, "doc.md")), true);
+		assert.equal(await exists(outputDir), false);
 	} finally {
 		await rm(root, { recursive: true, force: true });
 	}

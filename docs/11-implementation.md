@@ -20,7 +20,7 @@
 2. 复制 `.env.example` 为 `.env`，按环境修改；`.env` 已被 git 忽略。
 3. 确保 Ingest、MinerU、Subagent、Cognee 四个 Extension 被 Pi 加载。
 4. 确保 project Skill 被发现，或在 Pi 中显式使用 `/skill:document-ingest`。
-5. 在 cognee 中预先创建 `my`、`tzvtc-fw`、`others`；扩展不会自动建集。
+5. 在 cognee 中预先创建 `my`、`tzvtc-fw`、`edu-digital`、`others`；扩展不会自动建集。
 6. 确认服务端 cognify 默认 chunk size 已调大，否则仍可能二次切分。
 
 开发时也可显式加载：

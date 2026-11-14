@@ -7,7 +7,7 @@
 
 ## 1. 目标与定位
 
-把投放到 `inbox/` 的文档，经过**转换 → 判定 → 归档 → 分块 → 语境增强 → 入库**的流水线，送入 cognee 知识库（dataset：`my` / `tzvtc-fw` / `others`），用于后续检索。
+把投放到 `inbox/` 的文档，经过**转换 → 判定 → 归档 → 分块 → 语境增强 → 入库**的流水线，送入 cognee 知识库（dataset：`my` / `tzvtc-fw` / `edu-digital` / `others`），用于后续检索。
 
 核心特征：
 
@@ -57,7 +57,7 @@
 ### 第 3 轮：dataset 判定
 
 - **判定方式**：LLM 读取 `AGENTS.md` 中的数据集描述（自由文本，无程序化规则表），输入为文件名 + 前 500 字 + 第 2 轮结构化信号；结果写入状态文件后冻结。
-- **dataset 清单硬编码**：扩展内常量 `DATASETS = ["my", "tzvtc-fw", "others"]`，是唯一合法来源；不做运行时校验；清单外一律不发送给 cognee（规避 create-if-not-exists）。新增 dataset 需三步同步：cognee 建集 → 改常量重载扩展 → `AGENTS.md` 补描述。
+- **dataset 清单硬编码**：扩展内常量 `DATASETS = ["my", "tzvtc-fw", "edu-digital", "others"]`，是唯一合法来源；不做运行时校验；清单外一律不发送给 cognee（规避 create-if-not-exists）。新增 dataset 需三步同步：cognee 建集 → 改常量重载扩展 → `AGENTS.md` 补描述。
 - **人工确认点 ②**：`dataset_ambiguous` —— ≥2 候选且无法收敛时暂停，用户只能从现有清单中选一个；不提供"取消"选项（用中断命令代替）；判不出来落 `others` 不暂停。
 
 ### 第 4 轮：分块

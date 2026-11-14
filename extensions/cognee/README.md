@@ -22,7 +22,13 @@ contextualize(5) → ingest_add → add(6) → ingest_cognify → cognify(7) / d
 - `cognee_search({ query, datasets?, search_type? })`：原始检索，返回相关 chunk/实体及其相关性评分与出处（文档名、数据集），不做 LLM 综合。对应 `POST /api/v1/recall`；`search_type` 省略时 cognee 按规则自动路由。
 - `cognee_query({ query, datasets?, search_type? })`：自然语言问答，基于检索内容返回 LLM 综合回答。对应 `POST /api/v1/search`，默认 `HYBRID_COMPLETION`。
 
-`datasets` 省略时搜索所有可访问的数据集；合法值为 `my`、`tzvtc-fw`、`others`。需要精确引用原文时用 `cognee_search`，需要综合回答时用 `cognee_query`。
+`datasets` 省略时搜索所有可访问的数据集；合法值为 `my`、`tzvtc-fw`、`edu-digital`、`others`。需要精确引用原文时用 `cognee_search`，需要综合回答时用 `cognee_query`。
+
+## 记忆工具
+
+- `cognee_remember({ question, answer, context?, dataset? })`：将对话中的关键问答或笔记写入 cognee 记忆，对应 `POST /api/v1/remember/entry`（`qa` 类型条目）。自动携带当前 pi 会话 ID，默认写入 `my` dataset，后续可用 `cognee_query` / `cognee_search` recall 检索。仅记录有长期价值的内容（结论、决定、待办、偏好）；文档类内容仍走 inbox 入库流程。
+
+注意：typed session entries 默认不自动建图（不跑 improve），如需图谱级检索需另行调用 `/api/v1/improve` 或 `/api/v1/memify`。
 
 ## 配置
 
@@ -34,7 +40,7 @@ contextualize(5) → ingest_add → add(6) → ingest_cognify → cognify(7) / d
 | `COGNEE_API_TOKEN` | 不设置 | 可选 Bearer token |
 | `INGEST_COGNIFY_TIMEOUT_MIN` | `30` | 后台 pipeline 轮询超时（分钟）；也作为 add 等待的安全上限 |
 
-扩展初始化不访问网络。dataset 合法值硬编码为 `my`、`tzvtc-fw`、`others`；调用前会通过 `GET /api/v1/datasets` 确认目标存在并解析 UUID，避免服务端静默建集。
+扩展初始化不访问网络。dataset 合法值硬编码为 `my`、`tzvtc-fw`、`edu-digital`、`others`；调用前会通过 `GET /api/v1/datasets` 确认目标存在并解析 UUID，避免服务端静默建集。
 
 自定义抽取 prompt 按以下顺序选择：
 

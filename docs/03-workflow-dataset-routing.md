@@ -30,7 +30,7 @@
 
 ```typescript
 // 扩展内常量，作为唯一的合法 dataset 名字来源
-const DATASETS = ["my", "tzvtc-fw", "others"] as const;
+const DATASETS = ["my", "tzvtc-fw", "edu-digital", "others"] as const;
 ```
 
 约束：

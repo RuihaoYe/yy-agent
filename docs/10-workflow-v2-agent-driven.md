@@ -85,7 +85,7 @@ stage 定义与 v1 相同：`discover(0) → convert(1) → analyze(2) → archi
 
 - **文号抽取【扩展/正则】**：参考模式 `[\u4e00-\u9fa5]{1,12}[〔【\[\(（]\d{4}[〕】\]\)）]\s*\d+\s*号`，年份括号在清洗时归一为全角六角括号 `〔〕`。正则只负责"命中计数与候选列表"，采用哪个由主 agent 判断（吸收 v1 问题 17）。
 - **标题**：正文有标题由主 agent 提取；无标题由主 agent 生成短标题，写入状态文件冻结。
-- **dataset 判定**：主 agent 读取 `AGENTS.md` 中的 dataset 描述自行判断；结果必须 ∈ `DATASETS = ["my","tzvtc-fw","others"]`，清单外落 `others`。`AGENTS.md` 必须同步补齐三个 dataset 的描述（部署前置，见第 10 节）。
+- **dataset 判定**：主 agent 读取 `AGENTS.md` 中的 dataset 描述自行判断；结果必须 ∈ `DATASETS = ["my","tzvtc-fw","edu-digital","others"]`，清单外落 `others`。`AGENTS.md` 必须同步补齐四个 dataset 的描述（部署前置，见第 10 节）。
 - **规范名**：正式发文 `<文号> <标题>`（恰好一个半角空格，年份全角六角括号）；标题清洗去书名号、合并空白；**示例以 `台职院〔2024〕3号 关于印发台州职业技术学院教学事故认定办法的通知` 为准**（修正 v1 问题 7）。
 - 超长（>240 字节）转人工：主 agent 在对话中直接请用户给一个新名字（对话即注入口，吸收 v1 问题 18），再调 `ingest_archive`。
 - 同名冲突报错，不自动加后缀。
@@ -210,7 +210,7 @@ add_started_at, add_finished_at, cognify_started_at, cognify_finished_at, cognif
 1. cognee 服务端确认默认 `chunkSize` 已调大（否则"不传 = 自动定长"会二次切分）。
 2. `AGENTS.md` 更新：补 `others` dataset 描述；入库方式从 "remember tool" 改为本流程（add + cognify）。
 3. `.gitignore` 增加 `.ingest/`、`kb/`、`.env`（v1 问题 23、24）。
-4. cognee 中已存在 `my`、`tzvtc-fw`、`others` 三个 dataset（与扩展常量一致）。
+4. cognee 中已存在 `my`、`tzvtc-fw`、`edu-digital`、`others` 四个 dataset（与扩展常量一致）。
 
 ---
 

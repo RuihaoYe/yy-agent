@@ -3,6 +3,7 @@ node_modules/
 .DS_Store
 .env
 .ingest/
+inbox/
 kb/
 __pycache__/
 *.pyc

@@ -3,7 +3,7 @@ import { mkdir, open, readFile, rename, rm, stat } from "node:fs/promises";
 import path from "node:path";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 
-export const DATASETS = ["my", "tzvtc-fw", "others"] as const;
+export const DATASETS = ["my", "tzvtc-fw", "edu-digital", "others"] as const;
 export const STAGES = [
 	"discover",
 	"convert",

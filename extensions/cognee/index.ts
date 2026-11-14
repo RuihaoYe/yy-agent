@@ -10,6 +10,7 @@ import {
 	type OperationDetails,
 } from "./ingest.ts";
 import { searchKnowledge, queryKnowledge, type RecallItem, type RetrievalParams } from "./query.ts";
+import { rememberQA, type RememberResult } from "./memory.ts";
 
 const DocIdParams = Type.Object({
 	doc_id: Type.String({
@@ -21,7 +22,7 @@ const DocIdParams = Type.Object({
 const RetrievalParamsSchema = Type.Object({
 	query: Type.String({ description: "检索或提问内容" }),
 	datasets: Type.Optional(
-		Type.Array(Type.Union([Type.Literal("my"), Type.Literal("tzvtc-fw"), Type.Literal("others")]), {
+		Type.Array(Type.Union([Type.Literal("my"), Type.Literal("tzvtc-fw"), Type.Literal("edu-digital"), Type.Literal("others")]), {
 			description: "限定检索的数据集；省略时搜索所有可访问的数据集",
 		}),
 	),
@@ -71,6 +72,15 @@ function compactRecallItem(item: RecallItem) {
 function toolResult(details: Record<string, unknown>): AgentToolResult<Record<string, unknown>> {
 	return { content: [{ type: "text", text: JSON.stringify(details, null, 2) }], details };
 }
+
+const DatasetSchema = Type.Union([Type.Literal("my"), Type.Literal("tzvtc-fw"), Type.Literal("edu-digital"), Type.Literal("others")]);
+
+const RememberParamsSchema = Type.Object({
+	question: Type.String({ description: "问题或主题，如‘信息中心2026年有哪些任务’" }),
+	answer: Type.String({ description: "回答或要点内容；存纯笔记时可传空字符串" }),
+	context: Type.Optional(Type.String({ description: "附加上下文，如来源、日期、相关文档，可省略" })),
+	dataset: Type.Optional(DatasetSchema),
+});
 
 export default function cogneeExtension(pi: ExtensionAPI) {
 	pi.registerTool({
@@ -166,6 +176,33 @@ export default function cogneeExtension(pi: ExtensionAPI) {
 				search_type: params.search_type ?? "HYBRID_COMPLETION",
 				answers,
 			});
+		},
+	});
+
+	pi.registerTool({
+		name: "cognee_remember",
+		label: "Cognee Remember",
+		description:
+			"将对话中的关键问答或笔记写入 cognee 记忆（POST /api/v1/remember/entry，qa 类型），自动携带当前会话 ID，默认写入 my dataset，供后续 cognee_query / cognee_search recall 检索。",
+		promptSnippet: "Store a key QA pair or note into cognee memory for later recall",
+		promptGuidelines: [
+			"仅记录有长期价值的内容（结论、决定、待办、偏好），不要把闲聊或临时中间结果入库。",
+			"文档类内容仍走 inbox 入库流程，不用本工具替代。",
+		],
+		parameters: RememberParamsSchema,
+		namespace: cogneeNamespace,
+		annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: true },
+		executionMode: "sequential",
+		async execute(_toolCallId, params, signal, _onUpdate, ctx) {
+			await loadProjectEnv(ctx.cwd);
+			const dataset = params.dataset ?? "my";
+			const sessionId = ctx.sessionManager.getSessionId();
+			const result: RememberResult = await rememberQA(
+				new CogneeClient(),
+				{ dataset, sessionId, question: params.question, answer: params.answer, context: params.context },
+				signal,
+			);
+			return toolResult({ ...result });
 		},
 	});
 }

@@ -3,7 +3,7 @@ import { mkdir, readFile, readdir, rename, rm, stat, writeFile } from "node:fs/p
 import path from "node:path";
 import { withFileMutationQueue } from "@earendil-works/pi-coding-agent";
 
-export const DATASETS = ["my", "tzvtc-fw", "others"] as const;
+export const DATASETS = ["my", "tzvtc-fw", "edu-digital", "others"] as const;
 export type Dataset = (typeof DATASETS)[number];
 
 /** Load project configuration lazily; extension discovery never touches project I/O. */

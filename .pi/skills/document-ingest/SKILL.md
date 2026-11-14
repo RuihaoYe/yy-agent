@@ -102,7 +102,7 @@ ingest_query({doc_id, view: "analysis_input"})
 - 文号：区分本文文号与引用文号；采用结果规范为全角六角括号。
 - 标题：提取或生成；清洗时去 `《》`、合并空白，保留编号前缀。
 - 正式发文规范名：`<文号> <标题>`；非发文使用标题。
-- dataset 只能是 `my`、`tzvtc-fw`、`others`；无法判断时选 `others`。
+- dataset 只能是 `my`、`tzvtc-fw`、`edu-digital`、`others`；无法判断时选 `others`。
 
 状态文件只记录最终选定的语义结果；候选、理由、来源等过程信息仅用于当次判断和对话，不写入状态文件。
 

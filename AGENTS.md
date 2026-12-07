@@ -36,4 +36,8 @@
 
 #### 从对话中获取
 
-在和用户对话中，如果用户要求进行存储到知识库，则将会话内容存储到`cognee`中。
+在和用户对话中，如果用户要求将会话内容（问答结论、笔记、决定等）存储到知识库：
+
+1. 先将内容整理成 Markdown 文件写入 `inbox/`（文件名概括主题，正文包含背景、结论、关键事实；dataset 视内容而定，个人工作学习类入 `my`）。
+2. 然后严格按上文“从 inbox 获取”的 `document-ingest` 流程完成转换、归档、分块、语境增强、`ingest_add` 和 `ingest_cognify` 全链路入库，使其与文档一样可被 `cognee_query` / `cognee_search` 检索。
+3. 不再使用 session 级记忆写入方式（`cognee_remember` 工具已移除）；`remember/entry` 只存 session cache，不进图谱索引，默认检索不到。

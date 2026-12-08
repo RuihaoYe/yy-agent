@@ -11,6 +11,28 @@ description: 将 inbox 中的 PDF、Markdown 或 TXT 文档经过转换、语义
 
 stage：`discover(1) → convert(2) → analyze(3) → archive(4) → chunk(5) → contextualize(6) → add(7) → cognify(8)`。
 
+## Content Acquisition
+
+There are two ways to acquire content: from `inbox` and from the conversation.
+
+### From `inbox`
+
+When the user asks to "ingest documents", "process inbox files", or resume an interrupted ingestion task, you must read and follow `.pi/skills/document-ingest/SKILL.md`:
+
+1. Process only one file at a time. Use the `ingest_*` tools provided by `extensions/ingest` for state, conversion and writing to disk, archiving, chunking, and disk writes. Do not edit the state JSON directly.
+2. The main agent is responsible for semantic judgments — document number, title, whether it is an official issued document, dataset, and canonical name — as well as any user confirmation these require.
+3. For PDFs use the existing `mineru_extract`; use subagents for chunk boundaries and context generation. The main agent must not read the full text.
+4. Finally, you must use `ingest_add` and `ingest_cognify` in that order. Do not substitute the `remember tool` for the document ingestion flow, and do not call improve.
+5. After a failure, first use `ingest_query({doc_id, view:"state"})` to read `.ingest/<doc_id>.json` and resume. Stages only move forward; do not automatically redo work or clean up cognee data.
+
+### From the conversation
+
+During a conversation, if the user asks you to store session content (Q&A conclusions, notes, decisions, etc.) in the knowledge base:
+
+1. First organize the content into a Markdown file and write it to `inbox/` (the file name should summarize the topic; the body should contain background, conclusions, and key facts; the dataset depends on the content — personal work and learning content goes to `my`).
+2. Then strictly follow the `document-ingest` flow described above in "From `inbox`" to complete the full chain: conversion, archiving, chunking, context enhancement, `ingest_add`, and `ingest_cognify`, so that it can be retrieved by `cognee_query` / `cognee_search` just like any document.
+3. Do not use session-level memory writes (the `cognee_remember` tool has been removed); `remember/entry` only stores a session cache, does not enter the graph index, and is not retrievable by default.
+
 ## 工具与约定
 
 以下为必需工具：
